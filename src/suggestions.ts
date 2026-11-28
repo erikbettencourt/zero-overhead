@@ -16,7 +16,7 @@ export const MAX_PER_DAY = 3;
 export const SLACK = 30;
 
 export interface Suggestion {
-  /** Stable for the same project and task, so a decline can be remembered. */
+  /** Stable for the same project and task, so a dismiss can be remembered. */
   key: string;
   projectId: number;
   taskId: number;
@@ -119,7 +119,7 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
 
 /**
  * Suggestions for `date` under "Your usual day": the `usualDay` repeats, prefilled with the typical
- * time, leaving out anything already logged that day, declined, or no longer loggable. Only what's
+ * time, leaving out anything already logged that day, dismissed, or no longer loggable. Only what's
  * left of a usual day total is filled, so fewer show as the day fills up and none within SLACK of it.
  * Returns an empty list when nothing clears the bar.
  */
@@ -143,9 +143,4 @@ export function suggestionsFor(
     planned += s.minutes;
   }
   return out;
-}
-
-/** "on 8 of your last 10 days" */
-export function whyLine(s: Suggestion): string {
-  return `on ${s.hits} of your last ${s.days} days`;
 }

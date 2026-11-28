@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { EllipsisIcon, LockIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import type { TimeEntry } from "../../shared/types";
 import { formatHm, parseDuration } from "../../shared/time";
 import { api } from "../api";
 import { useAction, useData } from "../state";
-import { suggestionsFor, whyLine, type Suggestion } from "../suggestions";
+import { suggestionsFor, type Suggestion } from "../suggestions";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -78,7 +78,7 @@ export function useChoices(entry?: Pick<TimeEntry, "projectId" | "taskId">) {
   return { projects, tasksFor, defaultPick };
 }
 
-/* Declined suggestions are remembered per day, on this device. */
+/* Dismissed suggestions are remembered per day, on this device. */
 
 function readSkipped(): Record<string, string[]> {
   try {
@@ -203,6 +203,16 @@ export function DayBody({
     },
     [run, date, onUpsert],
   );
+
+  // One at a time, so a failure stops the rest and nothing is added twice.
+  const addAll = useCallback(async () => {
+    for (const s of suggestions) {
+      const created = await run(() => api.createEntry({ projectId: s.projectId, taskId: s.taskId, date, minutes: s.minutes, note: s.note }));
+      if (!created) return;
+      onUpsert(created);
+      setSelected({ kind: "entry", id: created.id });
+    }
+  }, [run, date, onUpsert, suggestions]);
 
   const del = useCallback(
     async (id: number) => {
@@ -353,24 +363,36 @@ export function DayBody({
                 ),
               )}
               {suggestions.length > 0 && (
-                <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-y border-dashed bg-muted/50 px-5 py-2 text-sm">
-                  <SparklesIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <span className="font-semibold">Your usual day</span>
-                  <span className="text-muted-foreground">
-                    {suggestions.length === 1 ? "1 suggestion" : `${suggestions.length} suggestions`}, not counted until you accept {suggestions.length === 1 ? "it" : "them"}
-                  </span>
+                <li className="px-3 pb-3">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2.5 pb-2 text-sm">
+                    <span className="flex items-center gap-2">
+                      <SparklesIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                      <span className="font-semibold" id="suggestions-label">
+                        Suggestions
+                      </span>
+                    </span>
+                    <span className="ml-auto flex items-center gap-1">
+                      <TextAction strong onClick={() => void addAll()}>
+                        Add all
+                      </TextAction>
+                      <TextAction title="Dismiss all for today" onClick={() => suggestions.forEach((s) => skip(s.key))}>
+                        Dismiss all
+                      </TextAction>
+                    </span>
+                  </div>
+                  <ul className="grid gap-2" aria-labelledby="suggestions-label">
+                    {suggestions.map((s) => (
+                      <SuggestionLine
+                        key={s.key}
+                        suggestion={s}
+                        selected={isSelected({ kind: "suggestion", key: s.key })}
+                        onAdd={() => void addSuggestion(s)}
+                        onDismiss={() => skip(s.key)}
+                      />
+                    ))}
+                  </ul>
                 </li>
               )}
-              {suggestions.map((s) => (
-                <SuggestionLine
-                  key={s.key}
-                  suggestion={s}
-                  why={whyLine(s)}
-                  selected={isSelected({ kind: "suggestion", key: s.key })}
-                  onAccept={() => void addSuggestion(s)}
-                  onDecline={() => skip(s.key)}
-                />
-              ))}
               {mode.kind === "new" && (
                 <NewRow
                   date={date}
@@ -410,13 +432,13 @@ export function DayBody({
           <Kbd>Tab</Kbd> edit
         </span>
         <span>
-          <Kbd>Enter</Kbd> saves, or accepts a suggestion
+          <Kbd>Enter</Kbd> saves, or adds a suggestion
         </span>
         <span>
           <Kbd>Esc</Kbd> cancels
         </span>
         <span>
-          <Kbd>Delete</Kbd> deletes, after a confirm, or declines a suggestion
+          <Kbd>Delete</Kbd> deletes, after a confirm, or dismisses a suggestion
         </span>
         <span>
           <Kbd>N</Kbd> new entry
@@ -501,30 +523,58 @@ function EntryLine({
   );
 }
 
-function SuggestionLine({ suggestion: s, why, selected, onAccept, onDecline }: { suggestion: Suggestion; why: string; selected: boolean; onAccept: () => void; onDecline: () => void }) {
-  const { taskById } = useData();
+function SuggestionLine({ suggestion: s, selected, onAdd, onDismiss }: { suggestion: Suggestion; selected: boolean; onAdd: () => void; onDismiss: () => void }) {
+  const { taskById, projectById } = useData();
+  const what = `${projectById.get(s.projectId)?.name ?? "Unknown project"}, ${taskById.get(s.taskId)?.name ?? "Unknown task"}`;
   return (
-    <li id={`suggestion-${s.key}`} className={cn(rowFrame(selected), "flex items-start gap-4 border-dashed")} aria-label={`Suggestion: ${why}`}>
-      <div className="min-w-0 flex-1 opacity-75">
+    <li id={`suggestion-${s.key}`} className={cn(rowFrame(selected), "flex items-start gap-4 overflow-hidden rounded-[10px] py-3 pr-3 pl-4")} aria-label={`Suggestion, not logged yet: ${what}`}>
+      <DashedEdge />
+      <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <Names projectId={s.projectId} faded />
         </div>
         <div className="mt-0.5 text-sm text-muted-foreground">{taskById.get(s.taskId)?.name ?? "Unknown task"}</div>
         {s.note && <p className="mt-1.5 whitespace-pre-line text-muted-foreground">{s.note}</p>}
       </div>
-      <div className="flex flex-col items-end gap-1.5">
-        <div className="flex items-start gap-3">
-          <div className="num pt-0.5 text-xl font-bold text-muted-foreground">{formatHm(s.minutes)}</div>
-          <Button variant="outline" size="sm" onClick={onAccept}>
-            Accept
-          </Button>
-          <Button variant="ghost" size="sm" title="Decline for today" onClick={onDecline}>
-            Decline
-          </Button>
-        </div>
-        <span className="text-xs text-muted-foreground">{why}</span>
+      <div className="flex flex-col items-end gap-0.5">
+        <div className="num text-xl font-bold text-muted-foreground">{formatHm(s.minutes)}</div>
+        <span className="-mr-1.5 flex items-center">
+          <TextAction strong aria-label={`Add ${what}`} onClick={onAdd}>
+            Add
+          </TextAction>
+          <TextAction title="Dismiss for today" aria-label={`Dismiss ${what}`} onClick={onDismiss}>
+            Dismiss
+          </TextAction>
+        </span>
       </div>
     </li>
+  );
+}
+
+/**
+ * A dashed outline with longer dashes than CSS can draw: 8px dashes, 6px gaps, 1.5px wide,
+ * in the darker --dash colour so the edge meets 3:1 on the card in both themes.
+ */
+function DashedEdge() {
+  return (
+    <svg className="pointer-events-none absolute top-px left-px size-[calc(100%-2px)] overflow-visible text-dash" aria-hidden="true">
+      <rect width="100%" height="100%" rx="9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="8 6" />
+    </svg>
+  );
+}
+
+/** A small text-only button: Add in ink, Dismiss quieter. Padded to a 24px target. */
+function TextAction({ strong, className, ...props }: ComponentProps<"button"> & { strong?: boolean }) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        "inline-flex min-h-[24px] items-center rounded-sm px-1.5 text-sm font-semibold underline-offset-2 hover:underline",
+        strong ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+        className,
+      )}
+      {...props}
+    />
   );
 }
 

@@ -32,6 +32,8 @@
   --border: #dde1d9;
   --input: #cfd4cb;
   --ring: #2b54c9;
+  /* Dashed outlines on not-yet-real rows. Darker than --border so the edge meets 3:1 on the card. */
+  --dash: #80868c;
 
   --now: #2b54c9;
   --now-wash: #eaf0fc;
@@ -62,6 +64,7 @@
     --border: #2b3137;
     --input: #3a4148;
     --ring: #86a8ff;
+    --dash: #737b83;
 
     --now: #86a8ff;
     --now-wash: #1c263b;
@@ -110,6 +113,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-dash: var(--dash);
   --color-now: var(--now);
   --color-now-wash: var(--now-wash);
 

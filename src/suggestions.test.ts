@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TimeEntry } from "../shared/types";
 import { addDays } from "../shared/time";
-import { suggestionKey, suggestionsFor, usualDay, whyLine, WEEKDAY_BOOST } from "./suggestions";
+import { suggestionKey, suggestionsFor, usualDay, WEEKDAY_BOOST } from "./suggestions";
 
 // A Friday. Weekdays before it: 1 = Thursday, 2 = Wednesday, ..., 7 = last Friday.
 const TODAY = "2026-11-20";
@@ -36,7 +36,6 @@ describe("suggestionsFor", () => {
     const history = [...base(), ...TEN.slice(0, 6).map((d, i) => entry(d, 1, 1, [60, 60, 90, 60, 45, 60][i], "Standup"))];
     const s = suggestionsFor(TODAY, history, []).find((r) => r.projectId === 1)!;
     expect(s).toMatchObject({ key: "1:1", projectId: 1, taskId: 1, note: "Standup", minutes: 60, hits: 6, days: 10 });
-    expect(whyLine(s)).toBe("on 6 of your last 10 days");
   });
 
   it("needs at least half: 4 of 10 is not enough", () => {
@@ -78,7 +77,7 @@ describe("suggestionsFor", () => {
     expect(p4.score - p3.score).toBeLessThan(WEEKDAY_BOOST);
   });
 
-  it("leaves out what's already logged today, declined, or can't be logged", () => {
+  it("leaves out what's already logged today, dismissed, or can't be logged", () => {
     const history = [...base(), ...TEN.slice(0, 6).flatMap((d) => [entry(d, 1, 1, 30, "A"), entry(d, 2, 2, 30, "B"), entry(d, 3, 3, 30, "C")])];
     // Logged today with a different note still counts as logged.
     const today = [entry(0, 1, 1, 15, "something else")];
