@@ -1,32 +1,127 @@
 import type { TimeEntry } from "../shared/types";
-import { addDays } from "../shared/time";
 
-/** Look back this many of the same weekday. */
-export const LOOKBACK_WEEKS = 4;
-/** A repeat must show up on at least this many of them. */
-export const MIN_STREAK = 3;
+/** Look back over this many of your most recent logged days. Days with nothing logged are days off and don't count. */
+export const LOOKBACK_DAYS = 10;
+/** With fewer logged days than this there isn't a usual day yet, so nothing is suggested. */
+export const MIN_HISTORY = 4;
+/** Each logged day further back counts this much less than the one after it. */
+export const DECAY = 0.85;
+/** A suggestion needs at least this share of the lookback, both by plain count and recency weighted. */
+export const BAR = 0.5;
+/** At most this much is added to the weighted share for showing up on the same weekday. */
+export const WEEKDAY_BOOST = 0.1;
 /** Never more than this many suggestions on one day. */
-export const MAX_PER_DAY = 2;
+export const MAX_PER_DAY = 3;
+/** Suggestions may go this far past your usual day total, and within this much of it nothing is suggested. */
+export const SLACK = 30;
 
 export interface Suggestion {
-  /** Stable for the same project, task and note, so a skip can be remembered. */
+  /** Stable for the same project and task, so a decline can be remembered. */
   key: string;
   projectId: number;
   taskId: number;
+  /** Only when the same note shows up on at least half the days it was logged. */
   note: string | null;
-  /** Your usual time for it on this weekday. */
+  /** Your typical time for it on a day you log it. */
   minutes: number;
-  /** How many of the last LOOKBACK_WEEKS same weekdays had it. */
+  /** How many of the last `days` logged days had it. */
   hits: number;
+  /** How many logged days were looked at (LOOKBACK_DAYS, or fewer for a new account). */
+  days: number;
+  /** Recency weighted share of those days, plus the weekday boost. */
+  score: number;
 }
 
 const normalize = (note: string | null) => (note ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-export const suggestionKey = (e: Pick<TimeEntry, "projectId" | "taskId" | "note">) => `${e.projectId}:${e.taskId}:${normalize(e.note)}`;
+export const suggestionKey = (e: Pick<TimeEntry, "projectId" | "taskId">) => `${e.projectId}:${e.taskId}`;
+
+const weekdayOf = (date: string) => {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y, m - 1, d).getDay();
+};
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length / 2;
+  return sorted.length % 2 ? sorted[Math.floor(mid)] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/** Typical time, on the 15 minute grid most entries use, never zero. */
+const typical = (values: number[]) => Math.max(15, Math.round(median(values) / 15) * 15);
 
 /**
- * Simple repeats for `date`: the same project, task and note on at least MIN_STREAK of the last
- * LOOKBACK_WEEKS same weekdays, prefilled with the usual time. Anything already tracked that day,
- * skipped, or no longer loggable is left out. At most MAX_PER_DAY, strongest streak first.
+ * The repeats that clear the bar for `date`, strongest first: the same project and task on at least
+ * half of your last LOOKBACK_DAYS logged days, by plain count and with recent days counting more
+ * (plus a small boost for the same weekday). Also returns your usual day total. Nothing is left out
+ * for today's entries here; see `suggestionsFor`.
+ */
+export function usualDay(date: string, history: TimeEntry[]): { candidates: Suggestion[]; usualMinutes: number } {
+  // Group earlier entries by day; a day with no time is a day off.
+  const byDay = new Map<string, TimeEntry[]>();
+  for (const e of history) {
+    if (e.date >= date || e.minutes <= 0) continue;
+    byDay.set(e.date, [...(byDay.get(e.date) ?? []), e]);
+  }
+  const days = [...byDay.keys()].sort().reverse().slice(0, LOOKBACK_DAYS);
+  if (days.length < MIN_HISTORY) return { candidates: [], usualMinutes: 0 };
+
+  const weekday = weekdayOf(date);
+  const weights = days.map((_, i) => DECAY ** i);
+  const totalWeight = weights.reduce((s, w) => s + w, 0);
+  const sameWeekday = days.filter((d) => weekdayOf(d) === weekday).length;
+
+  type Seen = { projectId: number; taskId: number; perDay: number[]; notes: Map<string, { note: string; count: number }>; weight: number; sameWeekday: number };
+  const found = new Map<string, Seen>();
+  days.forEach((day, i) => {
+    const totals = new Map<string, { entry: TimeEntry; minutes: number; notes: Set<string> }>();
+    for (const e of byDay.get(day)!) {
+      const k = suggestionKey(e);
+      const t = totals.get(k) ?? { entry: e, minutes: 0, notes: new Set<string>() };
+      t.minutes += e.minutes;
+      if (normalize(e.note)) t.notes.add(e.note!.trim());
+      totals.set(k, t);
+    }
+    for (const [k, { entry, minutes, notes }] of totals) {
+      const f: Seen = found.get(k) ?? { projectId: entry.projectId, taskId: entry.taskId, perDay: [], notes: new Map(), weight: 0, sameWeekday: 0 };
+      f.perDay.push(minutes);
+      f.weight += weights[i];
+      if (weekdayOf(day) === weekday) f.sameWeekday++;
+      // Days are walked newest first, so the most recent wording of a note is the one kept.
+      for (const note of notes) {
+        const n = f.notes.get(normalize(note));
+        f.notes.set(normalize(note), { note: n?.note ?? note, count: (n?.count ?? 0) + 1 });
+      }
+      found.set(k, f);
+    }
+  });
+
+  const candidates: Suggestion[] = [];
+  for (const [key, f] of found) {
+    const hits = f.perDay.length;
+    const boost = sameWeekday ? WEEKDAY_BOOST * (f.sameWeekday / sameWeekday) : 0;
+    const score = f.weight / totalWeight + boost;
+    if (hits < days.length * BAR || score < BAR) continue;
+    const common = [...f.notes.values()].sort((a, b) => b.count - a.count)[0];
+    candidates.push({
+      key,
+      projectId: f.projectId,
+      taskId: f.taskId,
+      note: common && common.count >= hits * BAR ? common.note : null,
+      minutes: typical(f.perDay),
+      hits,
+      days: days.length,
+      score,
+    });
+  }
+  candidates.sort((a, b) => b.score - a.score || b.hits - a.hits || b.minutes - a.minutes || a.key.localeCompare(b.key));
+  return { candidates, usualMinutes: median(days.map((d) => byDay.get(d)!.reduce((s, e) => s + e.minutes, 0))) };
+}
+
+/**
+ * Suggestions for `date` under "Your usual day": the `usualDay` repeats, prefilled with the typical
+ * time, leaving out anything already logged that day, declined, or no longer loggable. Only what's
+ * left of a usual day total is filled, so fewer show as the day fills up and none within SLACK of it.
+ * Returns an empty list when nothing clears the bar.
  */
 export function suggestionsFor(
   date: string,
@@ -34,46 +129,23 @@ export function suggestionsFor(
   dayEntries: TimeEntry[],
   { skip = new Set<string>(), canLog = () => true }: { skip?: Set<string>; canLog?: (projectId: number, taskId: number) => boolean } = {},
 ): Suggestion[] {
-  const found = new Map<string, { first: TimeEntry; perDay: number[]; lastSeen: number }>();
-  for (let w = 1; w <= LOOKBACK_WEEKS; w++) {
-    const day = addDays(date, -7 * w);
-    const totals = new Map<string, { entry: TimeEntry; minutes: number }>();
-    for (const e of history) {
-      if (e.date !== day) continue;
-      const k = suggestionKey(e);
-      const t = totals.get(k);
-      totals.set(k, { entry: t?.entry ?? e, minutes: (t?.minutes ?? 0) + e.minutes });
-    }
-    for (const [k, { entry, minutes }] of totals) {
-      const f = found.get(k);
-      if (f) f.perDay.push(minutes);
-      // The most recent week is seen first, so its wording is the one shown.
-      else found.set(k, { first: entry, perDay: [minutes], lastSeen: w });
-    }
-  }
-
+  const { candidates, usualMinutes } = usualDay(date, history);
+  const left = usualMinutes - dayEntries.reduce((s, e) => s + e.minutes, 0);
+  if (!candidates.length || left <= SLACK) return [];
   const tracked = new Set(dayEntries.map(suggestionKey));
   const out: Suggestion[] = [];
-  for (const [key, { first, perDay }] of found) {
-    if (perDay.length < MIN_STREAK || tracked.has(key) || skip.has(key) || !canLog(first.projectId, first.taskId)) continue;
-    const sorted = [...perDay].sort((a, b) => a - b);
-    out.push({
-      key,
-      projectId: first.projectId,
-      taskId: first.taskId,
-      note: first.note,
-      minutes: sorted[Math.floor((sorted.length - 1) / 2)],
-      hits: perDay.length,
-    });
+  let planned = 0;
+  for (const s of candidates) {
+    if (out.length >= MAX_PER_DAY) break;
+    if (tracked.has(s.key) || skip.has(s.key) || !canLog(s.projectId, s.taskId)) continue;
+    if (planned + s.minutes > left + SLACK) continue;
+    out.push(s);
+    planned += s.minutes;
   }
-  return out
-    .sort((a, b) => b.hits - a.hits || (found.get(a.key)!.lastSeen - found.get(b.key)!.lastSeen) || b.minutes - a.minutes || a.key.localeCompare(b.key))
-    .slice(0, MAX_PER_DAY);
+  return out;
 }
 
-/** "4 of your last 4 Fridays" */
-export function whyLine(s: Suggestion, date: string): string {
-  const [y, m, d] = date.split("-").map(Number);
-  const weekday = new Date(y, m - 1, d).toLocaleDateString("en-US", { weekday: "long" });
-  return `${s.hits} of your last ${LOOKBACK_WEEKS} ${weekday}s`;
+/** "on 8 of your last 10 days" */
+export function whyLine(s: Suggestion): string {
+  return `on ${s.hits} of your last ${s.days} days`;
 }

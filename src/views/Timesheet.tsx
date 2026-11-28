@@ -41,7 +41,7 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
   const weekEnd = addDays(weekStart, 6);
   const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const [entries, setEntries] = useState<TimeEntry[] | null>(null);
-  // The four weeks before this one, for the Day view's suggestions.
+  // The six weeks before this one, for the Day view's suggestions.
   const [history, setHistory] = useState<TimeEntry[] | null>(null);
   const [dialog, setDialog] = useState<{ date: string; entry?: TimeEntry } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -61,7 +61,7 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
     if (mode !== "day") return;
     let live = true;
     setHistory(null);
-    void run(() => api.entries(addDays(weekStart, -28), addDays(weekStart, -1))).then((list) => live && list && setHistory(list));
+    void run(() => api.entries(addDays(weekStart, -42), addDays(weekStart, -1))).then((list) => live && list && setHistory(list));
     return () => {
       live = false;
     };

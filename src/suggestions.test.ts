@@ -1,58 +1,122 @@
 import { describe, expect, it } from "vitest";
 import type { TimeEntry } from "../shared/types";
 import { addDays } from "../shared/time";
-import { suggestionKey, suggestionsFor, whyLine } from "./suggestions";
+import { suggestionKey, suggestionsFor, usualDay, whyLine, WEEKDAY_BOOST } from "./suggestions";
 
-const FRIDAY = "2026-11-20";
+// A Friday. Weekdays before it: 1 = Thursday, 2 = Wednesday, ..., 7 = last Friday.
+const TODAY = "2026-11-20";
 let id = 1;
-const entry = (weeksAgo: number, projectId: number, taskId: number, minutes: number, note: string | null = null): TimeEntry => ({
+const entry = (daysAgo: number, projectId: number, taskId: number, minutes: number, note: string | null = null): TimeEntry => ({
   id: id++,
   projectId,
   taskId,
-  date: addDays(FRIDAY, -7 * weeksAgo),
+  date: addDays(TODAY, -daysAgo),
   minutes,
   note,
   locked: false,
 });
 
+/** The last `n` weekdays before TODAY, newest first, as days ago. Weekends are days off. */
+const workdays = (n: number) => {
+  const out: number[] = [];
+  for (let d = 1; out.length < n; d++) {
+    const wd = new Date(`${addDays(TODAY, -d)}T12:00:00`).getDay();
+    if (wd !== 0 && wd !== 6) out.push(d);
+  }
+  return out;
+};
+const TEN = workdays(10);
+/** A filler entry so a day counts as logged without matching anything else. */
+const filler = (daysAgo: number, minutes = 240) => entry(daysAgo, 9, 9, minutes);
+/** Ten logged days of filler, so the threshold is 5 of 10. */
+const base = () => TEN.map((d, i) => filler(d, 200 + i));
+
 describe("suggestionsFor", () => {
-  it("suggests a repeat on 3 or more of the last 4 same weekdays, with the usual time", () => {
-    const history = [entry(1, 1, 1, 30, "Weekly check-in"), entry(2, 1, 1, 30, "Weekly check-in"), entry(3, 1, 1, 45, "weekly check-in"), entry(4, 1, 1, 30, "Weekly check-in")];
-    const [s, ...rest] = suggestionsFor(FRIDAY, history, []);
-    expect(rest).toHaveLength(0);
-    expect(s).toMatchObject({ projectId: 1, taskId: 1, note: "Weekly check-in", minutes: 30, hits: 4 });
-    expect(whyLine(s, FRIDAY)).toBe("4 of your last 4 Fridays");
+  it("suggests what shows up on at least half of the last 10 logged days, with the typical time", () => {
+    const history = [...base(), ...TEN.slice(0, 6).map((d, i) => entry(d, 1, 1, [60, 60, 90, 60, 45, 60][i], "Standup"))];
+    const s = suggestionsFor(TODAY, history, []).find((r) => r.projectId === 1)!;
+    expect(s).toMatchObject({ key: "1:1", projectId: 1, taskId: 1, note: "Standup", minutes: 60, hits: 6, days: 10 });
+    expect(whyLine(s)).toBe("on 6 of your last 10 days");
   });
 
-  it("needs a streak of at least 3", () => {
-    const history = [entry(1, 1, 1, 60), entry(3, 1, 1, 60)];
-    expect(suggestionsFor(FRIDAY, history, [])).toEqual([]);
+  it("needs at least half: 4 of 10 is not enough", () => {
+    const history = [...base(), ...TEN.slice(0, 4).map((d) => entry(d, 1, 1, 60))];
+    expect(suggestionsFor(TODAY, history, []).some((s) => s.projectId === 1)).toBe(false);
   });
 
-  it("ignores other weekdays and anything older than 4 weeks", () => {
-    const thursday = { ...entry(1, 1, 1, 60), date: addDays(FRIDAY, -8) };
-    const history = [thursday, { ...thursday, id: 99, date: addDays(FRIDAY, -15) }, entry(2, 1, 1, 60), entry(5, 1, 1, 60), entry(6, 1, 1, 60)];
-    expect(suggestionsFor(FRIDAY, history, [])).toEqual([]);
+  it("skips days off: weekends and empty days don't count toward the 10", () => {
+    // Logged on the 5 most recent workdays only, nothing on the weekends in between, then 5 older days of other work.
+    const history = [...TEN.slice(0, 5).map((d) => entry(d, 1, 1, 120)), ...TEN.slice(5).map((d) => filler(d))];
+    // An empty entry is not a logged day either.
+    history.push({ ...entry(2, 7, 7, 0), date: addDays(TODAY, -6) });
+    const [s] = suggestionsFor(TODAY, history, []);
+    expect(s).toMatchObject({ projectId: 1, hits: 5, days: 10 });
   });
 
-  it("adds up several entries of the same thing on one day", () => {
-    const history = [1, 2, 3].flatMap((w) => [entry(w, 2, 2, 60, "Build"), entry(w, 2, 2, 30, "Build")]);
-    expect(suggestionsFor(FRIDAY, history, [])[0].minutes).toBe(90);
+  it("weights recent days more: the same count clears the bar when recent, not when it has faded", () => {
+    const recent = [...base(), ...TEN.slice(0, 5).map((d) => entry(d, 1, 1, 60))];
+    const faded = [...base(), ...TEN.slice(5).map((d) => entry(d, 1, 1, 60))];
+    expect(usualDay(TODAY, recent).candidates.some((s) => s.projectId === 1)).toBe(true);
+    expect(usualDay(TODAY, faded).candidates.some((s) => s.projectId === 1)).toBe(false);
   });
 
-  it("leaves out what's already tracked, skipped, or can't be logged", () => {
-    const history = [1, 2, 3].flatMap((w) => [entry(w, 1, 1, 30, "A"), entry(w, 2, 2, 30, "B"), entry(w, 3, 3, 30, "C")]);
-    const today = [{ ...entry(0, 1, 1, 15, "a "), id: 500 }];
-    const skip = new Set([suggestionKey({ projectId: 2, taskId: 2, note: "B" })]);
-    expect(suggestionsFor(FRIDAY, history, today, { skip, canLog: (p) => p !== 3 })).toEqual([]);
+  it("gives the same weekday only a small boost", () => {
+    // Half the days, but the older half: below the bar on its own...
+    const older = TEN.slice(4, 9);
+    const plain = [...base(), ...older.map((d) => entry(d, 1, 1, 60))];
+    expect(suggestionsFor(TODAY, plain, []).some((s) => s.projectId === 1)).toBe(false);
+    // ...and two Fridays (7 and 14 days ago) are not enough to rescue something far below half.
+    const fridays = [...base(), entry(7, 2, 2, 60), entry(14, 2, 2, 60)];
+    expect(suggestionsFor(TODAY, fridays, []).some((s) => s.projectId === 2)).toBe(false);
+    // Between two near equal candidates, the one also logged last-but-one Friday (14 days ago) ranks first,
+    // though the other was logged a day more recently.
+    const tie = [...base(), ...[1, 2, 3, 4, 11].map((d) => entry(d, 3, 3, 60)), ...[1, 2, 3, 4, 14].map((d) => entry(d, 4, 4, 60))];
+    const { candidates } = usualDay(TODAY, tie);
+    const p3 = candidates.find((s) => s.projectId === 3)!;
+    const p4 = candidates.find((s) => s.projectId === 4)!;
+    expect(candidates.indexOf(p4)).toBeLessThan(candidates.indexOf(p3));
+    expect(p4.score - p3.score).toBeLessThan(WEEKDAY_BOOST);
   });
 
-  it("shows two at most, strongest streak first", () => {
-    const history = [
-      ...[1, 2, 3].map((w) => entry(w, 1, 1, 30, "Three")),
-      ...[1, 2, 3, 4].map((w) => entry(w, 2, 1, 60, "Four")),
-      ...[1, 2, 3].map((w) => entry(w, 3, 1, 120, "Three again")),
-    ];
-    expect(suggestionsFor(FRIDAY, history, []).map((s) => s.note)).toEqual(["Four", "Three again"]);
+  it("leaves out what's already logged today, declined, or can't be logged", () => {
+    const history = [...base(), ...TEN.slice(0, 6).flatMap((d) => [entry(d, 1, 1, 30, "A"), entry(d, 2, 2, 30, "B"), entry(d, 3, 3, 30, "C")])];
+    // Logged today with a different note still counts as logged.
+    const today = [entry(0, 1, 1, 15, "something else")];
+    const skip = new Set([suggestionKey({ projectId: 2, taskId: 2 })]);
+    const out = suggestionsFor(TODAY, history, today, { skip, canLog: (p) => p !== 3 });
+    expect(out.map((s) => s.projectId)).toEqual([9]);
+  });
+
+  it("suggests less once the day is near your usual total, and nothing when it's there", () => {
+    // A usual day of 6h: project 1 for 2h, project 2 for 1h, the rest filler.
+    const history = TEN.flatMap((d) => [entry(d, 1, 1, 120), entry(d, 2, 2, 60), entry(d, 9, 9, 180)]);
+    expect(suggestionsFor(TODAY, history, []).map((s) => s.projectId)).toEqual([9, 1, 2]);
+    // 4h already logged on something else: only room for 2h more.
+    expect(suggestionsFor(TODAY, history, [entry(0, 5, 5, 240)]).map((s) => s.projectId)).toEqual([1]);
+    // 5h45m logged: within 30 minutes of the usual day, so nothing.
+    expect(suggestionsFor(TODAY, history, [entry(0, 5, 5, 345)])).toEqual([]);
+  });
+
+  it("shows nothing when nothing clears the bar, or there isn't enough history", () => {
+    // Every day different: nothing repeats on half the days.
+    const varied = TEN.map((d, i) => entry(d, i + 1, 1, 240));
+    expect(suggestionsFor(TODAY, varied, [])).toEqual([]);
+    // Three logged days is too little to have a usual day.
+    expect(suggestionsFor(TODAY, TEN.slice(0, 3).map((d) => entry(d, 1, 1, 60)), [])).toEqual([]);
+    expect(suggestionsFor(TODAY, [], [])).toEqual([]);
+  });
+
+  it("keeps a note only when it repeats, and ignores today and later in history", () => {
+    const notes = ["Build table views", "Filters and search", "QA fixes", "Build table views", "Polish", "Docs"];
+    const history = [...base(), ...TEN.slice(0, 6).map((d, i) => entry(d, 1, 1, 60, notes[i])), entry(0, 1, 1, 600), entry(-1, 1, 1, 600)];
+    const s = suggestionsFor(TODAY, history, []).find((r) => r.projectId === 1);
+    expect(s).toMatchObject({ projectId: 1, note: null, minutes: 60 });
+  });
+
+  it("rounds the typical time to 15 minutes and shows three at most", () => {
+    const history = TEN.flatMap((d) => [1, 2, 3, 4].map((p) => entry(d, p, 1, 50)));
+    const out = suggestionsFor(TODAY, history, []);
+    expect(out).toHaveLength(3);
+    expect(out[0].minutes).toBe(45);
   });
 });

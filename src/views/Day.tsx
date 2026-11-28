@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { CheckIcon, EllipsisIcon, LockIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon, XIcon } from "lucide-react";
+import { EllipsisIcon, LockIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
 import type { TimeEntry } from "../../shared/types";
 import { formatHm, parseDuration } from "../../shared/time";
 import { api } from "../api";
@@ -78,7 +78,7 @@ export function useChoices(entry?: Pick<TimeEntry, "projectId" | "taskId">) {
   return { projects, tasksFor, defaultPick };
 }
 
-/* Skipped suggestions are remembered per day, on this device. */
+/* Declined suggestions are remembered per day, on this device. */
 
 function readSkipped(): Record<string, string[]> {
   try {
@@ -136,7 +136,7 @@ export function DayBody({
   today: string;
   days: string[];
   entries: TimeEntry[] | null;
-  /** The four weeks before this one, for suggestions. */
+  /** The six weeks before this one, for suggestions. */
   history: TimeEntry[] | null;
   onStep: (days: number) => void;
   onUpsert: (e: TimeEntry) => void;
@@ -169,7 +169,10 @@ export function DayBody({
   );
   // Suggestions only for days that have happened, once the history is in.
   const suggestions = useMemo(
-    () => (entries && history && date <= today ? suggestionsFor(date, history, list, { skip: skipped, canLog }) : []),
+    () =>
+      entries && history && date <= today
+        ? suggestionsFor(date, [...history, ...entries.filter((e) => e.date < date)], list, { skip: skipped, canLog })
+        : [],
     [entries, history, date, today, list, skipped, canLog],
   );
 
@@ -352,9 +355,9 @@ export function DayBody({
               {suggestions.length > 0 && (
                 <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-y border-dashed bg-muted/50 px-5 py-2 text-sm">
                   <SparklesIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <span className="font-semibold">Usually on {weekday}s</span>
+                  <span className="font-semibold">Your usual day</span>
                   <span className="text-muted-foreground">
-                    {suggestions.length === 1 ? "1 suggestion" : `${suggestions.length} suggestions`}, not counted until you add {suggestions.length === 1 ? "it" : "them"}
+                    {suggestions.length === 1 ? "1 suggestion" : `${suggestions.length} suggestions`}, not counted until you accept {suggestions.length === 1 ? "it" : "them"}
                   </span>
                 </li>
               )}
@@ -362,10 +365,10 @@ export function DayBody({
                 <SuggestionLine
                   key={s.key}
                   suggestion={s}
-                  why={whyLine(s, date)}
+                  why={whyLine(s)}
                   selected={isSelected({ kind: "suggestion", key: s.key })}
-                  onAdd={() => void addSuggestion(s)}
-                  onSkip={() => skip(s.key)}
+                  onAccept={() => void addSuggestion(s)}
+                  onDecline={() => skip(s.key)}
                 />
               ))}
               {mode.kind === "new" && (
@@ -407,13 +410,13 @@ export function DayBody({
           <Kbd>Tab</Kbd> edit
         </span>
         <span>
-          <Kbd>Enter</Kbd> saves, or adds a suggestion
+          <Kbd>Enter</Kbd> saves, or accepts a suggestion
         </span>
         <span>
           <Kbd>Esc</Kbd> cancels
         </span>
         <span>
-          <Kbd>Delete</Kbd> deletes, after a confirm, or skips a suggestion
+          <Kbd>Delete</Kbd> deletes, after a confirm, or declines a suggestion
         </span>
         <span>
           <Kbd>N</Kbd> new entry
@@ -498,7 +501,7 @@ function EntryLine({
   );
 }
 
-function SuggestionLine({ suggestion: s, why, selected, onAdd, onSkip }: { suggestion: Suggestion; why: string; selected: boolean; onAdd: () => void; onSkip: () => void }) {
+function SuggestionLine({ suggestion: s, why, selected, onAccept, onDecline }: { suggestion: Suggestion; why: string; selected: boolean; onAccept: () => void; onDecline: () => void }) {
   const { taskById } = useData();
   return (
     <li id={`suggestion-${s.key}`} className={cn(rowFrame(selected), "flex items-start gap-4 border-dashed")} aria-label={`Suggestion: ${why}`}>
@@ -512,12 +515,11 @@ function SuggestionLine({ suggestion: s, why, selected, onAdd, onSkip }: { sugge
       <div className="flex flex-col items-end gap-1.5">
         <div className="flex items-start gap-3">
           <div className="num pt-0.5 text-xl font-bold text-muted-foreground">{formatHm(s.minutes)}</div>
-          <Button variant="outline" size="sm" onClick={onAdd}>
-            <CheckIcon />
-            Add
+          <Button variant="outline" size="sm" onClick={onAccept}>
+            Accept
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Skip for today" title="Skip for today" onClick={onSkip}>
-            <XIcon />
+          <Button variant="ghost" size="sm" title="Decline for today" onClick={onDecline}>
+            Decline
           </Button>
         </div>
         <span className="text-xs text-muted-foreground">{why}</span>
