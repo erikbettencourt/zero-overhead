@@ -1,0 +1,9 @@
+# Netlify is only used for static deploy previews of pull requests. With no Worker behind it,
+# the flag below swaps /api for an in-browser stand-in serving the sample data (src/preview).
+# Cloudflare deploys don't read this file, and normal builds leave the stand-in out.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  VITE_SAMPLE_PREVIEW = "1"
