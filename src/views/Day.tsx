@@ -371,13 +371,11 @@ export function DayBody({
                         Suggestions
                       </span>
                     </span>
-                    <span className="ml-auto flex items-center gap-1">
-                      <TextAction strong onClick={() => void addAll()}>
-                        Add all
-                      </TextAction>
-                      <TextAction title="Dismiss all for today" onClick={() => suggestions.forEach((s) => skip(s.key))}>
+                    <span className="ml-auto flex items-center gap-0.5">
+                      <SmallButton onClick={() => void addAll()}>Add all</SmallButton>
+                      <SmallButton title="Dismiss all for today" onClick={() => suggestions.forEach((s) => skip(s.key))}>
                         Dismiss all
-                      </TextAction>
+                      </SmallButton>
                     </span>
                   </div>
                   <ul className="grid gap-2" aria-labelledby="suggestions-label">
@@ -538,13 +536,13 @@ function SuggestionLine({ suggestion: s, selected, onAdd, onDismiss }: { suggest
       </div>
       <div className="flex flex-col items-end gap-0.5">
         <div className="num text-xl font-bold text-muted-foreground">{formatHm(s.minutes)}</div>
-        <span className="-mr-1.5 flex items-center">
-          <TextAction strong aria-label={`Add ${what}`} onClick={onAdd}>
+        <span className="flex items-center gap-0.5">
+          <SmallButton aria-label={`Add ${what}`} onClick={onAdd}>
             Add
-          </TextAction>
-          <TextAction title="Dismiss for today" aria-label={`Dismiss ${what}`} onClick={onDismiss}>
+          </SmallButton>
+          <SmallButton title="Dismiss for today" aria-label={`Dismiss ${what}`} onClick={onDismiss}>
             Dismiss
-          </TextAction>
+          </SmallButton>
         </span>
       </div>
     </li>
@@ -552,27 +550,23 @@ function SuggestionLine({ suggestion: s, selected, onAdd, onDismiss }: { suggest
 }
 
 /**
- * A dashed outline with longer dashes than CSS can draw: 8px dashes, 6px gaps, 1.5px wide,
+ * A dashed outline with a steadier rhythm than CSS can draw: 6px dashes, 4px gaps, 1.5px wide,
  * in the darker --dash colour so the edge meets 3:1 on the card in both themes.
  */
 function DashedEdge() {
   return (
     <svg className="pointer-events-none absolute top-px left-px size-[calc(100%-2px)] overflow-visible text-dash" aria-hidden="true">
-      <rect width="100%" height="100%" rx="9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="8 6" />
+      <rect width="100%" height="100%" rx="9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="6 4" />
     </svg>
   );
 }
 
-/** A small text-only button: Add in ink, Dismiss quieter. Padded to a 24px target. */
-function TextAction({ strong, className, ...props }: ComponentProps<"button"> & { strong?: boolean }) {
+/** A small filled button for Add and Dismiss: ink text on a light grey fill, 24px tall, the WCAG 2.2 minimum target. */
+function SmallButton({ className, ...props }: ComponentProps<"button">) {
   return (
     <button
       type="button"
-      className={cn(
-        "inline-flex min-h-[24px] items-center rounded-sm px-1.5 text-sm font-semibold underline-offset-2 hover:underline",
-        strong ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-        className,
-      )}
+      className={cn("inline-flex h-[24px] items-center rounded-[6px] bg-muted px-2 text-[13px] font-semibold whitespace-nowrap text-foreground hover:bg-input", className)}
       {...props}
     />
   );

@@ -112,6 +112,31 @@ describe("suggestionsFor", () => {
     expect(s).toMatchObject({ projectId: 1, note: null, minutes: 60 });
   });
 
+  it("shows nothing on a day of the week with no logged time, like Saturday", () => {
+    const history = [...base(), ...TEN.slice(0, 6).map((d) => entry(d, 1, 1, 60))];
+    const saturday = addDays(TODAY, 1);
+    const sunday = addDays(TODAY, 2);
+    expect(suggestionsFor(TODAY, history, []).some((s) => s.projectId === 1)).toBe(true);
+    expect(suggestionsFor(saturday, history, [])).toEqual([]);
+    expect(suggestionsFor(sunday, history, [])).toEqual([]);
+    expect(usualDay(saturday, history)).toEqual({ candidates: [], usualMinutes: 0 });
+  });
+
+  it("shows suggestions again once that day of the week has some logged time", () => {
+    // One Saturday three weeks back, outside the last 10 logged days, is enough history.
+    const history = [...base(), ...TEN.slice(0, 6).map((d) => entry(d, 1, 1, 60)), entry(20, 9, 9, 120)];
+    expect(new Date(`${addDays(TODAY, -20)}T12:00:00`).getDay()).toBe(6);
+    expect(suggestionsFor(addDays(TODAY, 1), history, []).some((s) => s.projectId === 1)).toBe(true);
+  });
+
+  it("treats a weekday you never work as a day off too", () => {
+    // Four day weeks, never a Friday: nothing on Friday, suggestions on Thursday.
+    const fourDays = workdays(14).filter((d) => new Date(`${addDays(TODAY, -d)}T12:00:00`).getDay() !== 5);
+    const history = fourDays.map((d) => entry(d, 1, 1, 240));
+    expect(suggestionsFor(TODAY, history, [])).toEqual([]);
+    expect(suggestionsFor(addDays(TODAY, -1), history.filter((e) => e.date < addDays(TODAY, -1)), []).map((s) => s.projectId)).toEqual([1]);
+  });
+
   it("rounds the typical time to 15 minutes and shows three at most", () => {
     const history = TEN.flatMap((d) => [1, 2, 3, 4].map((p) => entry(d, p, 1, 50)));
     const out = suggestionsFor(TODAY, history, []);

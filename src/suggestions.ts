@@ -40,6 +40,12 @@ const weekdayOf = (date: string) => {
   return new Date(y, m - 1, d).getDay();
 };
 
+/** True when any of these logged days falls on `weekday` (0 is Sunday). */
+const worksOn = (weekday: number, loggedDays: Iterable<string>) => {
+  for (const d of loggedDays) if (weekdayOf(d) === weekday) return true;
+  return false;
+};
+
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted.length / 2;
@@ -52,7 +58,8 @@ const typical = (values: number[]) => Math.max(15, Math.round(median(values) / 1
 /**
  * The repeats that clear the bar for `date`, strongest first: the same project and task on at least
  * half of your last LOOKBACK_DAYS logged days, by plain count and with recent days counting more
- * (plus a small boost for the same weekday). Also returns your usual day total. Nothing is left out
+ * (plus a small boost for the same weekday). Also returns your usual day total. Days of the week with
+ * no logged time anywhere in `history` are days off and get nothing. Nothing is left out
  * for today's entries here; see `suggestionsFor`.
  */
 export function usualDay(date: string, history: TimeEntry[]): { candidates: Suggestion[]; usualMinutes: number } {
@@ -65,7 +72,10 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
   const days = [...byDay.keys()].sort().reverse().slice(0, LOOKBACK_DAYS);
   if (days.length < MIN_HISTORY) return { candidates: [], usualMinutes: 0 };
 
+  // A weekday you have never logged time on in the history you have (like Saturdays) is a day off,
+  // so it gets no usual day and no suggestions.
   const weekday = weekdayOf(date);
+  if (!worksOn(weekday, byDay.keys())) return { candidates: [], usualMinutes: 0 };
   const weights = days.map((_, i) => DECAY ** i);
   const totalWeight = weights.reduce((s, w) => s + w, 0);
   const sameWeekday = days.filter((d) => weekdayOf(d) === weekday).length;
