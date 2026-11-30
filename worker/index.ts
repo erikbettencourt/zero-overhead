@@ -30,7 +30,8 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
   "Content-Security-Policy":
     // Plaid's bank login runs its own script and frame from cdn.plaid.com; nothing else is allowed in.
-    "default-src 'self'; script-src 'self' https://cdn.plaid.com; frame-src https://cdn.plaid.com; connect-src 'self' https://production.plaid.com https://sandbox.plaid.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    // 'wasm-unsafe-eval' lets the PDF library compile its WebAssembly layout engine; it doesn't allow eval().
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.plaid.com; frame-src https://cdn.plaid.com; connect-src 'self' https://production.plaid.com https://sandbox.plaid.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 function withSecurityHeaders(response: Response): Response {

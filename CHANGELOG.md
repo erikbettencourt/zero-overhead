@@ -2,6 +2,10 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.7
+
+- **Fix: Download PDF works.** In 0.2.6 the app's security settings stopped the PDF from being made ("Couldn't make the PDF"). They now allow the PDF library's layout engine (WebAssembly) to run, and nothing else.
+
 ## 0.2.6
 
 - **Download PDF on invoices.** One click saves the invoice, with its hours report, as a PDF named "Invoice 1042 Acme Co.pdf". No print dialog, and no date, time or page title from the browser at the top of each page. Page numbers stay at the bottom. It replaces Print or save PDF.
