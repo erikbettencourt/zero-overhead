@@ -2,6 +2,10 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.5
+
+- **A smaller logo on invoices.** It now fits within about 2¼ inches wide and ⅜ inch tall, so a wide wordmark no longer dominates the page.
+
 ## 0.2.4
 
 - **The next tax payment shows what to pay.** On Taxes, the Due next row now matches the amount at the top: the quarter's share, plus any shortfall from earlier quarters, less any overpayment. The share itself shows underneath.

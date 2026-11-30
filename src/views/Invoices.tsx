@@ -424,7 +424,7 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceDetail }) {
         <header className="flex items-start justify-between gap-8">
           <div className="pt-1">
             {b.logo ? (
-              <img src={b.logo} alt={b.name} className="max-h-14 max-w-[3.25in] object-contain object-left" />
+              <img src={b.logo} alt={b.name} className="max-h-9 max-w-[2.25in] object-contain object-left" />
             ) : (
               <p className="text-[26px] leading-none font-bold tracking-tight">{b.name}</p>
             )}
