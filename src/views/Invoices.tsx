@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeftIcon, CalendarIcon, CheckIcon, FilePlusIcon, PrinterIcon, Undo2Icon } from "lucide-react";
+import { ArrowLeftIcon, CalendarIcon, CheckIcon, FilePlusIcon, DownloadIcon, Loader2Icon, Undo2Icon } from "lucide-react";
 import type { InvoiceDetail, InvoiceStatus, InvoiceSummary } from "../../shared/types";
 import { addDays, formatHours, formatMoney, toIsoDate } from "../../shared/time";
 import { api } from "../api";
 import { niceDate, periodLabel } from "../format";
 import { useAction, useData } from "../state";
+import { daysBetween, usDate } from "../invoiceFormat";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DatePicker } from "@/components/date-picker";
 import { Badge } from "@/components/ui/badge";
@@ -134,6 +135,21 @@ export function InvoicePage({ id }: { id: number }) {
   const [payOpen, setPayOpen] = useState(false);
   const [datesOpen, setDatesOpen] = useState(false);
   const [dates, setDates] = useState({ issuedOn: "", dueOn: "" });
+  const [downloading, setDownloading] = useState(false);
+
+  async function download() {
+    if (!invoice) return;
+    setDownloading(true);
+    try {
+      // The PDF library is large, so it loads only when someone downloads.
+      const { downloadInvoicePdf } = await import("../invoicePdf");
+      await downloadInvoicePdf(invoice);
+    } catch {
+      notify("Couldn't make the PDF. Try again.");
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   useEffect(() => {
     setInvoice(null);
@@ -142,7 +158,7 @@ export function InvoicePage({ id }: { id: number }) {
 
   useEffect(() => {
     if (!invoice) return;
-    // Browsers use the page title as the suggested PDF file name.
+    // The tab names the invoice.
     document.title = `Invoice ${invoice.number} ${invoice.client.name}`;
     return () => {
       document.title = "Zero Overhead";
@@ -314,9 +330,9 @@ export function InvoicePage({ id }: { id: number }) {
                 Mark as unpaid
               </Button>
             )}
-            <Button onClick={() => window.print()}>
-              <PrinterIcon />
-              Print or save PDF
+            <Button disabled={downloading} onClick={() => void download()}>
+              {downloading ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />}
+              {downloading ? "Making PDF…" : "Download PDF"}
             </Button>
           </div>
         </div>
@@ -340,18 +356,6 @@ function Block({ lines }: { lines: (string | null | undefined)[] }) {
         ))}
     </>
   );
-}
-
-/** 2026-12-01 -> 12/01/2026, the way Harvest prints dates. */
-function usDate(iso: string | null) {
-  if (!iso) return "";
-  const [y, m, d] = iso.split("-");
-  return `${m}/${d}/${y}`;
-}
-
-function daysBetween(a: string, b: string) {
-  const t = (iso: string) => Date.UTC(...(iso.split("-").map(Number) as [number, number, number]));
-  return Math.round((t(b) - t(a)) / 86_400_000);
 }
 
 /** A label on the left, a thin rule, then the content. The building block of the Harvest layout. */

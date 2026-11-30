@@ -2,6 +2,10 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.6
+
+- **Download PDF on invoices.** One click saves the invoice, with its hours report, as a PDF named "Invoice 1042 Acme Co.pdf". No print dialog, and no date, time or page title from the browser at the top of each page. Page numbers stay at the bottom. It replaces Print or save PDF.
+
 ## 0.2.5
 
 - **A smaller logo on invoices.** It now fits within about 2¼ inches wide and ⅜ inch tall, so a wide wordmark no longer dominates the page.
