@@ -1,7 +1,7 @@
 {
   "name": "zero-overhead",
   "private": true,
-  "version": "0.2.5",
+  "version": "0.2.8",
   "description": "The freelance back office you own. Hours, invoices, spending and quarterly taxes, running in your own Cloudflare account.",
   "license": "MIT",
   "type": "module",
@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-next": "^5.3.0",
+    "@react-pdf/renderer": "^4.9.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "jose": "^6.2.15",

@@ -2,13 +2,25 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
-## 0.2.5
+## 0.2.8
 
 - **Faster time entry on the Day view.** Click an entry, or select it and press Tab, to change its task, description and hours right in the line. Enter saves and Esc puts it back. To change the project or day, use the line's menu, which opens the full form.
 - **Keyboard all the way.** Left and right change days, up and down move between entries, N adds a row at the bottom, and Delete asks first, inline. In Hours, up and down add or take off 30 minutes; anything you type is kept exactly.
-- **Suggestions.** Under "Suggestions", the Day view offers the project and task you log on at least half of your last 10 logged days, with recent days counting more and days off left out. Each comes with your typical time, in a dashed box so it reads as not logged yet, with small filled Add and Dismiss buttons. Logging on the same weekday helps a little, nothing already logged that day is offered, and fewer show once the day is close to your usual total. Nothing shows when nothing clears the bar. Add makes it a real entry, Dismiss hides it for that day, and Add all and Dismiss all do the same for every suggestion at once. Three a day at most, and they never count toward a total until added. Days of the week you don't log time on, like Saturdays, get no suggestions.
+- **Suggestions.** Under "Suggestions", the Day view offers the project and task you log on at least half of your last 10 logged days, with recent days counting more and days off left out. Each comes with your typical time, in a dashed box so it reads as not logged yet, with small filled Add and Dismiss buttons. Logging on the same weekday helps a little, nothing already logged that day is offered, and fewer show once the day is close to your usual total. Nothing shows when nothing clears the bar. Add makes it a real entry, Dismiss hides it for that day, and Add all and Dismiss all do the same for every suggestion at once. Five a day at most (when more qualify, the ones you log on the most days win), and they never count toward a total until added. Days of the week you don't log time on, like Saturdays, get no suggestions.
 - **A clearer header.** The title is Timesheet in both views, with hours then money underneath: 6h today, 33h 14m this week, $4,985 billable. Track time is a solid button on both.
 - **Hours read 2h 30m** across the Day and Week views, and days with nothing tracked stay blank instead of 0:00.
+
+## 0.2.7
+
+- **Fix: Download PDF works.** In 0.2.6 the app's security settings stopped the PDF from being made ("Couldn't make the PDF"). They now allow the PDF library's layout engine (WebAssembly) to run, and nothing else.
+
+## 0.2.6
+
+- **Download PDF on invoices.** One click saves the invoice, with its hours report, as a PDF named "Invoice 1042 Acme Co.pdf". No print dialog, and no date, time or page title from the browser at the top of each page. Page numbers stay at the bottom. It replaces Print or save PDF.
+
+## 0.2.5
+
+- **A smaller logo on invoices.** It now fits within about 2¼ inches wide and ⅜ inch tall, so a wide wordmark no longer dominates the page.
 
 ## 0.2.4
 
