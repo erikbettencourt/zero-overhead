@@ -10,8 +10,8 @@ export const DECAY = 0.85;
 export const BAR = 0.5;
 /** At most this much is added to the weighted share for showing up on the same weekday. */
 export const WEEKDAY_BOOST = 0.1;
-/** Never more than this many suggestions on one day. */
-export const MAX_PER_DAY = 3;
+/** Never more than this many suggestions on one day; past that, the most frequent ones are kept. */
+export const MAX_PER_DAY = 5;
 /** Suggestions may go this far past your usual day total, and within this much of it nothing is suggested. */
 export const SLACK = 30;
 
@@ -131,6 +131,7 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
  * Suggestions for `date` under "Your usual day": the `usualDay` repeats, prefilled with the typical
  * time, leaving out anything already logged that day, dismissed, or no longer loggable. Only what's
  * left of a usual day total is filled, so fewer show as the day fills up and none within SLACK of it.
+ * At most MAX_PER_DAY show, most frequent first (most logged days in the lookback), then strongest.
  * Returns an empty list when nothing clears the bar.
  */
 export function suggestionsFor(
@@ -145,7 +146,9 @@ export function suggestionsFor(
   const tracked = new Set(dayEntries.map(suggestionKey));
   const out: Suggestion[] = [];
   let planned = 0;
-  for (const s of candidates) {
+  // Most frequent first, so when there are more than MAX_PER_DAY the ones you log most often are kept.
+  const byFrequency = [...candidates].sort((a, b) => b.hits - a.hits || b.score - a.score);
+  for (const s of byFrequency) {
     if (out.length >= MAX_PER_DAY) break;
     if (tracked.has(s.key) || skip.has(s.key) || !canLog(s.projectId, s.taskId)) continue;
     if (planned + s.minutes > left + SLACK) continue;

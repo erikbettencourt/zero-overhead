@@ -137,10 +137,23 @@ describe("suggestionsFor", () => {
     expect(suggestionsFor(addDays(TODAY, -1), history.filter((e) => e.date < addDays(TODAY, -1)), []).map((s) => s.projectId)).toEqual([1]);
   });
 
-  it("rounds the typical time to 15 minutes and shows three at most", () => {
-    const history = TEN.flatMap((d) => [1, 2, 3, 4].map((p) => entry(d, p, 1, 50)));
+  it("rounds the typical time to 15 minutes and shows five at most", () => {
+    const history = TEN.flatMap((d) => [1, 2, 3, 4, 5, 6, 7].map((p) => entry(d, p, 1, 50)));
     const out = suggestionsFor(TODAY, history, []);
-    expect(out).toHaveLength(3);
+    expect(out).toHaveLength(5);
     expect(out[0].minutes).toBe(45);
+  });
+
+  it("keeps the most frequent five when more clear the bar", () => {
+    // Project 6 is on the 6 most recent days, so it scores higher, but projects 1 to 5 are on 8 days.
+    const history = [
+      ...TEN.slice(0, 6).map((d) => entry(d, 6, 1, 50)),
+      ...TEN.slice(2).flatMap((d) => [1, 2, 3, 4, 5].map((p) => entry(d, p, 1, 50))),
+    ];
+    const { candidates } = usualDay(TODAY, history);
+    expect(candidates[0].projectId).toBe(6);
+    const out = suggestionsFor(TODAY, history, []);
+    expect(out.map((s) => s.projectId).sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(out.every((s) => s.hits === 8)).toBe(true);
   });
 });
