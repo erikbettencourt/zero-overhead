@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CopyIcon, NotebookPenIcon, PlusIcon } from "lucide-react";
 import type { TimeEntry } from "../../shared/types";
 import { addDays, formatHm, parseDuration } from "../../shared/time";
@@ -25,19 +25,19 @@ export default function WeekGrid({
   today,
   entries,
   onUpsert,
-  onTrack,
   reload,
 }: {
   days: string[];
   today: string;
   entries: TimeEntry[] | null;
   onUpsert: (e: TimeEntry) => void;
-  onTrack: () => void;
   reload: () => Promise<void>;
 }) {
   const weekStart = days[0];
   const [extraRows, setExtraRows] = useState<RowKey[]>([]);
   const [notesFor, setNotesFor] = useState<RowKey | null>(null);
+  // A row just picked in the last row, whose first open day gets the keyboard.
+  const [focusRow, setFocusRow] = useState<RowKey | null>(null);
   const { clientById, projectById, taskById, data } = useData();
   const run = useAction();
 
@@ -61,6 +61,13 @@ export default function WeekGrid({
     return [...keys].sort((a, b) => label(a).localeCompare(label(b)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries, extraRows, projectById, clientById, taskById]);
+
+  useEffect(() => {
+    if (!focusRow || !rows.includes(focusRow)) return;
+    const day = days.includes(today) ? today : days[0];
+    document.querySelector<HTMLInputElement>(`[data-cell="${focusRow}|${day}"] input`)?.focus();
+    setFocusRow(null);
+  }, [focusRow, rows, days, today]);
 
   const rowEntries = (k: RowKey) => (entries ?? []).filter((e) => rowKey(e.projectId, e.taskId) === k);
   const cellEntries = (k: RowKey, date: string) => rowEntries(k).filter((e) => e.date === date);
@@ -150,14 +157,10 @@ export default function WeekGrid({
                 </tr>
               )}
               {entries !== null && rows.length === 0 && (
-                <tr>
+                <tr className="border-b">
                   <td colSpan={10} className="px-4 py-14 text-center">
                     <p className="font-semibold">Nothing tracked this week</p>
-                    <p className="mt-1 text-sm text-muted-foreground">Add a row below, copy last week's rows, or track time.</p>
-                    <Button className="mt-4" variant="outline" onClick={onTrack}>
-                      <PlusIcon />
-                      Track time
-                    </Button>
+                    <p className="mt-1 text-sm text-muted-foreground">Pick a project and task in the last row, or copy last week's rows.</p>
                   </td>
                 </tr>
               )}
@@ -201,7 +204,7 @@ export default function WeekGrid({
                         )}
                       </td>
                       {days.map((d) => (
-                        <td key={d} className={cn("px-1 py-1.5", d === today && "bg-now-wash")}>
+                        <td key={d} data-cell={`${k}|${d}`} className={cn("px-1 py-1.5", d === today && "bg-now-wash")}>
                           <HoursCell entries={cellEntries(k, d)} label={`${project}, ${task}, ${dayLabel(d)}`} onSave={(m) => saveCell(k, d, m)} date={d} />
                         </td>
                       ))}
@@ -209,6 +212,25 @@ export default function WeekGrid({
                     </tr>,
                   ];
                 })}
+              {entries !== null && addableRows.length > 0 && (
+                <tr>
+                  <td className="sticky left-0 z-10 bg-card px-3 py-2">
+                    <AddRow
+                      options={addableRows}
+                      describe={describe}
+                      onAdd={(k) => {
+                        setExtraRows((r) => [...r, k]);
+                        setFocusRow(k);
+                      }}
+                    />
+                  </td>
+                  <td />
+                  {days.map((d) => (
+                    <td key={d} className={cn(d === today && "bg-now-wash")} />
+                  ))}
+                  <td />
+                </tr>
+              )}
             </tbody>
             {entries !== null && rows.length > 0 && (
               <tfoot>
@@ -229,8 +251,7 @@ export default function WeekGrid({
       </Card>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {addableRows.length > 0 && <AddRow options={addableRows} describe={describe} onAdd={(k) => setExtraRows((r) => [...r, k])} />}
-        <Button variant="ghost" size="sm" onClick={() => void copyLastWeek()}>
+        <Button variant="ghost" size="sm" className="-ml-3" onClick={() => void copyLastWeek()}>
           <CopyIcon />
           Copy rows from last week
         </Button>
@@ -395,6 +416,7 @@ function AddRow({
   describe: (k: RowKey) => { client: string; project: string; task: string };
   onAdd: (k: RowKey) => void;
 }) {
+  const picked = useRef(false);
   const grouped = useMemo(() => {
     const groups = new Map<string, RowKey[]>();
     for (const k of options) {
@@ -405,12 +427,20 @@ function AddRow({
   }, [options, describe]);
 
   return (
-    <Select value="" onValueChange={(v) => v && onAdd(v)}>
-      <SelectTrigger className="h-8 w-auto gap-1.5 font-semibold" aria-label="Add a row">
+    <Select
+      value=""
+      onValueChange={(v) => {
+        if (!v) return;
+        picked.current = true;
+        onAdd(v);
+      }}
+    >
+      <SelectTrigger className="h-9 w-full gap-1.5 border-dashed font-semibold text-muted-foreground shadow-none [&>span]:flex-1" aria-label="Add a project or task to this week">
         <PlusIcon className="size-4" />
-        <SelectValue placeholder="Add row" />
+        <SelectValue placeholder="Add a project or task" />
       </SelectTrigger>
-      <SelectContent className="min-w-64">
+      {/* Once a row is picked, the keyboard goes to its first open day instead of back here. */}
+      <SelectContent className="min-w-64" onCloseAutoFocus={(e) => picked.current && (e.preventDefault(), (picked.current = false))}>
         {grouped.map(([client, keys]) => (
           <SelectGroup key={client}>
             <SelectLabel>{client}</SelectLabel>

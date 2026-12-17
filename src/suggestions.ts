@@ -14,15 +14,21 @@ export const WEEKDAY_BOOST = 0.1;
 export const MAX_PER_DAY = 5;
 /** Suggestions may go this far past your usual day total, and within this much of it nothing is suggested. */
 export const SLACK = 30;
+/** A suggestion's time comes from this many of the most recent days you logged that same thing. */
+export const RECENT_TIMES = 5;
 
 export interface Suggestion {
-  /** Stable for the same project and task, so a dismiss can be remembered. */
+  /**
+   * Stable for the same project and task, so a dismiss can be remembered. When one task has two
+   * repeats with their own notes (a stand-up and a research block, say), each gets its own key with
+   * the note on the end.
+   */
   key: string;
   projectId: number;
   taskId: number;
   /** Only when the same note shows up on at least half the days it was logged. */
   note: string | null;
-  /** Your typical time for it on a day you log it. */
+  /** Your usual time for it: from the last few days you logged that same thing (and that note, if it has one). */
   minutes: number;
   /** How many of the last `days` logged days had it. */
   hits: number;
@@ -52,8 +58,27 @@ const median = (values: number[]) => {
   return sorted.length % 2 ? sorted[Math.floor(mid)] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
-/** Typical time, on the 15 minute grid most entries use, never zero. */
-const typical = (values: number[]) => Math.max(15, Math.round(median(values) / 15) * 15);
+/** Rounds to 5 minutes under an hour and to 15 from an hour up, never below 5 minutes. */
+export const roundMinutes = (minutes: number) => {
+  const step = minutes < 60 ? 5 : 15;
+  return Math.max(5, Math.round(minutes / step) * step);
+};
+
+/**
+ * Your usual time from the day totals of one repeat, newest first. Only the last RECENT_TIMES count,
+ * so a stand-up that got shorter is suggested at its new length. When one time shows up on most of
+ * them, that exact time is used (a 20 minute stand-up stays 20 minutes); otherwise the middle one,
+ * rounded by `roundMinutes`.
+ */
+export function usualMinutes(newestFirst: number[]): number {
+  const recent = newestFirst.filter((m) => m > 0).slice(0, RECENT_TIMES);
+  if (!recent.length) return 0;
+  const counts = new Map<number, number>();
+  for (const m of recent) counts.set(m, (counts.get(m) ?? 0) + 1);
+  const [top, count] = [...counts.entries()].sort((a, b) => b[1] - a[1] || recent.indexOf(a[0]) - recent.indexOf(b[0]))[0];
+  if (count * 2 > recent.length) return Math.max(5, top);
+  return roundMinutes(median(recent));
+}
 
 /**
  * The repeats that clear the bar for `date`, strongest first: the same project and task on at least
@@ -105,31 +130,40 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
     }
   });
 
+  // The usual time looks past the lookback, at every earlier day in `history`, newest first.
+  const allDays = [...byDay.keys()].sort().reverse();
+  /** Day totals for one project and task, counting only entries with `note` when there is one. */
+  const timesFor = (key: string, note: string | null) =>
+    allDays
+      .map((d) => byDay.get(d)!.reduce((s, e) => (suggestionKey(e) === key && (note === null || normalize(e.note) === normalize(note)) ? s + e.minutes : s), 0))
+      .filter((m) => m > 0);
+
   const candidates: Suggestion[] = [];
   for (const [key, f] of found) {
     const hits = f.perDay.length;
     const boost = sameWeekday ? WEEKDAY_BOOST * (f.sameWeekday / sameWeekday) : 0;
     const score = f.weight / totalWeight + boost;
     if (hits < days.length * BAR || score < BAR) continue;
-    const common = [...f.notes.values()].sort((a, b) => b.count - a.count)[0];
-    candidates.push({
-      key,
-      projectId: f.projectId,
-      taskId: f.taskId,
-      note: common && common.count >= hits * BAR ? common.note : null,
-      minutes: typical(f.perDay),
-      hits,
-      days: days.length,
-      score,
-    });
+    const base = { projectId: f.projectId, taskId: f.taskId, days: days.length, score };
+    // Notes on at least half the days it was logged, most often first.
+    const repeats = [...f.notes.values()].filter((n) => n.count >= hits * BAR).sort((a, b) => b.count - a.count);
+    // Two or more notes that each clear the bar by themselves (a stand-up and research on the same
+    // task) are separate repeats, each with its own time. Otherwise it's one suggestion, as before.
+    const own = repeats.filter((n) => n.count >= days.length * BAR);
+    if (own.length >= 2) {
+      for (const n of own) candidates.push({ ...base, key: `${key}:${normalize(n.note)}`, note: n.note, minutes: usualMinutes(timesFor(key, n.note)), hits: n.count });
+    } else {
+      const note = repeats[0]?.note ?? null;
+      candidates.push({ ...base, key, note, minutes: usualMinutes(timesFor(key, note)), hits });
+    }
   }
   candidates.sort((a, b) => b.score - a.score || b.hits - a.hits || b.minutes - a.minutes || a.key.localeCompare(b.key));
   return { candidates, usualMinutes: median(days.map((d) => byDay.get(d)!.reduce((s, e) => s + e.minutes, 0))) };
 }
 
 /**
- * Suggestions for `date` under "Your usual day": the `usualDay` repeats, prefilled with the typical
- * time, leaving out anything already logged that day, dismissed, or no longer loggable. Only what's
+ * Suggestions for `date` under "Your usual day": the `usualDay` repeats, prefilled with your usual
+ * time for each, leaving out anything already logged that day, dismissed, or no longer loggable. Only what's
  * left of a usual day total is filled, so fewer show as the day fills up and none within SLACK of it.
  * At most MAX_PER_DAY show, most frequent first (most logged days in the lookback), then strongest.
  * Returns an empty list when nothing clears the bar.
@@ -143,7 +177,8 @@ export function suggestionsFor(
   const { candidates, usualMinutes } = usualDay(date, history);
   const left = usualMinutes - dayEntries.reduce((s, e) => s + e.minutes, 0);
   if (!candidates.length || left <= SLACK) return [];
-  const tracked = new Set(dayEntries.map(suggestionKey));
+  // A task's suggestion counts as logged by any entry on that task; one of a task's separate repeats only by an entry with its note.
+  const tracked = new Set(dayEntries.flatMap((e) => [suggestionKey(e), `${suggestionKey(e)}:${normalize(e.note)}`]));
   const out: Suggestion[] = [];
   let planned = 0;
   // Most frequent first, so when there are more than MAX_PER_DAY the ones you log most often are kept.

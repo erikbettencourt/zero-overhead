@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TimeEntry } from "../shared/types";
 import { addDays } from "../shared/time";
-import { suggestionKey, suggestionsFor, usualDay, WEEKDAY_BOOST } from "./suggestions";
+import { roundMinutes, suggestionKey, suggestionsFor, usualDay, usualMinutes, WEEKDAY_BOOST } from "./suggestions";
 
 // A Friday. Weekdays before it: 1 = Thursday, 2 = Wednesday, ..., 7 = last Friday.
 const TODAY = "2026-11-20";
@@ -137,11 +137,11 @@ describe("suggestionsFor", () => {
     expect(suggestionsFor(addDays(TODAY, -1), history.filter((e) => e.date < addDays(TODAY, -1)), []).map((s) => s.projectId)).toEqual([1]);
   });
 
-  it("rounds the typical time to 15 minutes and shows five at most", () => {
+  it("keeps a time you always log exactly, and shows five at most", () => {
     const history = TEN.flatMap((d) => [1, 2, 3, 4, 5, 6, 7].map((p) => entry(d, p, 1, 50)));
     const out = suggestionsFor(TODAY, history, []);
     expect(out).toHaveLength(5);
-    expect(out[0].minutes).toBe(45);
+    expect(out[0].minutes).toBe(50);
   });
 
   it("keeps the most frequent five when more clear the bar", () => {
@@ -155,5 +155,75 @@ describe("suggestionsFor", () => {
     const out = suggestionsFor(TODAY, history, []);
     expect(out.map((s) => s.projectId).sort()).toEqual([1, 2, 3, 4, 5]);
     expect(out.every((s) => s.hits === 8)).toBe(true);
+  });
+});
+
+describe("usual time for a repeat", () => {
+  it("uses the time that shows up on most of the recent days, exactly", () => {
+    expect(usualMinutes([20, 20, 25, 20, 30])).toBe(20);
+    expect(usualMinutes([15, 15])).toBe(15);
+  });
+
+  it("otherwise takes the middle of the recent days, rounded to 5 minutes under an hour and 15 above", () => {
+    expect(usualMinutes([17, 22, 38])).toBe(20);
+    expect(usualMinutes([25, 35])).toBe(30);
+    expect(usualMinutes([60, 75, 100, 70, 65])).toBe(75);
+    expect(roundMinutes(2)).toBe(5);
+    expect(roundMinutes(52)).toBe(50);
+    expect(roundMinutes(128)).toBe(135);
+  });
+
+  it("only looks at the last five days you logged it", () => {
+    // Newest first: the stand-up got shorter a week ago.
+    expect(usualMinutes([15, 15, 15, 15, 15, 30, 30, 30, 30, 30, 30])).toBe(15);
+    expect(usualMinutes([])).toBe(0);
+  });
+
+  it("carries over a stand-up's own time, not the whole task's day", () => {
+    // A 15 minute stand-up every day, and on four days a long review on the same task.
+    const history = [
+      ...base(),
+      ...TEN.map((d) => entry(d, 1, 1, 15, "Standup")),
+      ...TEN.slice(0, 4).map((d) => entry(d, 1, 1, 120, "Design review")),
+    ];
+    const s = suggestionsFor(TODAY, history, []).find((r) => r.projectId === 1)!;
+    expect(s).toMatchObject({ key: "1:1", note: "Standup", minutes: 15, hits: 10 });
+  });
+
+  it("follows a change in length", () => {
+    const older = workdays(20).slice(10);
+    const history = [...base(), ...older.map((d) => entry(d, 1, 1, 60, "Standup")), ...TEN.slice(0, 6).map((d) => entry(d, 1, 1, 30, "Standup"))];
+    expect(suggestionsFor(TODAY, history, []).find((r) => r.projectId === 1)!.minutes).toBe(30);
+  });
+
+  it("looks past the last ten days for a note's time when it's on only a few of them", () => {
+    // The task is on 6 of the last 10 days, the stand-up note on 3 of those, and on 2 older days.
+    const older = workdays(20).slice(10, 12);
+    const history = [
+      ...base(),
+      ...TEN.slice(0, 3).map((d, i) => entry(d, 1, 1, [25, 40, 55][i], "Standup")),
+      ...TEN.slice(3, 6).map((d) => entry(d, 1, 1, 60)),
+      ...older.map((d) => entry(d, 1, 1, 25, "Standup")),
+    ];
+    expect(suggestionsFor(TODAY, history, []).find((r) => r.projectId === 1)).toMatchObject({ note: "Standup", minutes: 25 });
+  });
+
+  it("splits two repeats on the same task into two suggestions, each with its own time", () => {
+    const history = [
+      ...base(),
+      ...TEN.map((d) => entry(d, 1, 1, 15, "Standup")),
+      ...TEN.slice(0, 6).map((d, i) => entry(d, 1, 1, [120, 120, 90, 120, 150, 120][i], "Research")),
+    ];
+    const out = suggestionsFor(TODAY, history, []).filter((r) => r.projectId === 1);
+    expect(out.map((s) => [s.key, s.note, s.minutes, s.hits])).toEqual([
+      ["1:1:standup", "Standup", 15, 10],
+      ["1:1:research", "Research", 120, 6],
+    ]);
+    // Logging the stand-up today leaves research suggested, and the other way round.
+    const afterStandup = suggestionsFor(TODAY, history, [entry(0, 1, 1, 15, "standup")]).filter((r) => r.projectId === 1);
+    expect(afterStandup.map((s) => s.note)).toEqual(["Research"]);
+    // Dismissing one keeps the other.
+    const skip = new Set(["1:1:research"]);
+    expect(suggestionsFor(TODAY, history, [], { skip }).filter((r) => r.projectId === 1).map((s) => s.note)).toEqual(["Standup"]);
   });
 });

@@ -2,6 +2,14 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.9
+
+- **Suggestions use your usual time.** A suggestion's hours now come from the last five days you logged that same thing. If one time shows up on most of them, it's used exactly, so a 20 minute stand-up is suggested at 20 minutes. Otherwise it's the middle one, rounded to 5 minutes under an hour and 15 minutes above.
+- **A repeat's own time, not the whole task's.** When a suggestion has a note, like Standup, only entries with that note count toward its time, so a long review logged on the same task no longer stretches it. Two repeats on one task, like a stand-up and a research block, now show as two suggestions, each with its own time. Logging or dismissing one leaves the other.
+- **Clicking away saves.** On the Day view, clicking outside an open row saves it and closes it. Clicking another entry saves the open one and opens the one you clicked. A new row with nothing typed in it just closes.
+- **Quieter editing.** The open row no longer shows the Enter, Esc and arrow key hints. They're all in the keyboard shortcuts line under the list, which now also says that up and down in Hours add or take off 30 minutes.
+- **No Track time button.** Add entry on the Day view does the same job. On the Week view, the grid's last row picks a new project or task, and the keyboard goes straight to its first open day. Empty days in any row already take hours when you click them.
+
 ## 0.2.8
 
 - **Faster time entry on the Day view.** Click an entry, or select it and press Tab, to change its task, description and hours right in the line. Enter saves and Esc puts it back. To change the project or day, use the line's menu, which opens the full form.
