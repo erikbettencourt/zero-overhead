@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
+import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { Summary, TimeEntry } from "../../shared/types";
 import { addDays, formatDollars, formatHm, parseDuration, startOfWeek, toIsoDate } from "../../shared/time";
 import { api } from "../api";
@@ -180,10 +180,6 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
               <TabsTrigger value="week">Week</TabsTrigger>
             </TabsList>
           </Tabs>
-          <Button onClick={() => setDialog({ date: newEntryDate })}>
-            <PlusIcon />
-            Track time
-          </Button>
         </div>
       </div>
 
@@ -200,7 +196,7 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
           onFullForm={(entry) => setDialog({ date: entry.date, entry })}
         />
       ) : (
-        <WeekGrid days={days} today={today} entries={entries} onUpsert={upsert} onTrack={() => setDialog({ date: newEntryDate })} reload={load} />
+        <WeekGrid days={days} today={today} entries={entries} onUpsert={upsert} reload={load} />
       )}
 
       <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}>

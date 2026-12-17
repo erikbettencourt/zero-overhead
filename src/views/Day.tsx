@@ -118,6 +118,51 @@ export function isShortcutTarget(e: KeyboardEvent): boolean {
   return !document.querySelector("[role=dialog], [role=menu], [role=listbox]");
 }
 
+/** The entry line a click away from an open row landed on, to open next. */
+type Next = { id: number; focus: "note" | "hours" };
+
+/**
+ * Calls `onAway` when you click anywhere outside `ref`, so an open row can save and close. A click on
+ * another entry line passes that line along so it opens next, and the click itself goes no further.
+ * Clicks in an open task list, menu or dialog are theirs, as are clicks while one is open. A mouse
+ * counts on press; a finger only on a tap, so scrolling the page leaves the row open.
+ */
+function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next) => void) {
+  const handler = useRef(onAway);
+  useEffect(() => {
+    handler.current = onAway;
+  });
+  useEffect(() => {
+    let mouse = false;
+    function away(ev: MouseEvent) {
+      const t = ev.target as HTMLElement | null;
+      if (!t || ev.button !== 0 || ref.current?.contains(t)) return;
+      if (t.closest?.("[role=listbox], [role=menu], [role=dialog], [data-radix-popper-content-wrapper]") || document.querySelector("[role=listbox], [role=menu], [role=dialog]")) return;
+      const line = t.closest?.<HTMLElement>("[data-entry-line]");
+      const next: Next | undefined = line && !t.closest("button, a, input, select, textarea") ? { id: Number(line.dataset.entryLine), focus: t.closest("[data-hours]") ? "hours" : "note" } : undefined;
+      // Keeps the click from also landing on the line underneath while the row saves.
+      if (next) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+      handler.current(next);
+    }
+    function onPointerDown(ev: PointerEvent) {
+      mouse = ev.pointerType === "mouse";
+      if (mouse) away(ev);
+    }
+    function onClick(ev: MouseEvent) {
+      if (!mouse) away(ev);
+    }
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [ref]);
+}
+
 type Selected = { kind: "entry"; id: number } | { kind: "suggestion"; key: string };
 type Mode = { kind: "view" } | { kind: "edit"; id: number; focus: "note" | "hours" } | { kind: "confirm"; id: number } | { kind: "new" };
 
@@ -186,6 +231,23 @@ export function DayBody({
 
   // Once an action finishes, hand the keyboard back to the list.
   const focusList = () => requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-day-card]")?.focus({ preventScroll: true }));
+
+  /**
+   * After an open row closes: open the line you clicked on next, if any. A click elsewhere on the page
+   * leaves the keyboard where you clicked, and doesn't undo anything you started meanwhile (like a new row).
+   */
+  const closeRow = (closing: Mode, select: number | null, next: Next | undefined, away: boolean) => {
+    const target = next && list.find((x) => x.id === next.id);
+    if (target) {
+      setSelected({ kind: "entry", id: target.id });
+      setMode(target.locked ? { kind: "view" } : { kind: "edit", id: target.id, focus: next.focus });
+      return;
+    }
+    setMode((m) => (m === closing ? { kind: "view" } : m));
+    if (away) return;
+    if (select !== null) setSelected({ kind: "entry", id: select });
+    focusList();
+  };
 
   useEffect(() => {
     if (!selected) return;
@@ -335,11 +397,9 @@ export function DayBody({
                     key={e.id}
                     entry={e}
                     focus={mode.focus}
-                    onDone={(saved) => {
+                    onDone={(saved, { next, away } = { away: false }) => {
                       if (saved) onUpsert(saved);
-                      setMode({ kind: "view" });
-                      setSelected({ kind: "entry", id: e.id });
-                      focusList();
+                      closeRow(mode, e.id, next, away);
                     }}
                   />
                 ) : mode.kind === "confirm" && mode.id === e.id ? (
@@ -394,19 +454,15 @@ export function DayBody({
               {mode.kind === "new" && (
                 <NewRow
                   date={date}
-                  onDone={(saved) => {
-                    setMode({ kind: "view" });
-                    if (saved) {
-                      onUpsert(saved);
-                      setSelected({ kind: "entry", id: saved.id });
-                    }
-                    focusList();
+                  onDone={(saved, { next, away } = { away: false }) => {
+                    if (saved) onUpsert(saved);
+                    closeRow(mode, saved ? saved.id : null, next, away);
                   }}
                 />
               )}
             </ul>
             <div className="flex items-center gap-4 border-t bg-muted/50 px-5 py-2.5">
-              <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setMode({ kind: "new" })} disabled={busy}>
+              <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setMode({ kind: "new" })} disabled={mode.kind === "confirm" || mode.kind === "new"}>
                 <PlusIcon />
                 Add entry
                 <Kbd>N</Kbd>
@@ -434,6 +490,9 @@ export function DayBody({
         </span>
         <span>
           <Kbd>Esc</Kbd> cancels
+        </span>
+        <span>
+          <Kbd>↑</Kbd> <Kbd>↓</Kbd> in Hours, 30 minutes more or less
         </span>
         <span>
           <Kbd>Delete</Kbd> deletes, after a confirm, or dismisses a suggestion
@@ -479,7 +538,11 @@ function EntryLine({
 }) {
   const { taskById } = useData();
   return (
-    <li id={`entry-${entry.id}`} className={cn(rowFrame(selected), "flex items-start gap-4", !entry.locked && "cursor-pointer hover:bg-accent/40")} onClick={(ev) => onOpen((ev.target as HTMLElement).closest("[data-hours]") ? "hours" : "note")}>
+    <li
+      id={`entry-${entry.id}`}
+      data-entry-line={entry.id}
+      className={cn(rowFrame(selected), "flex items-start gap-4", !entry.locked && "cursor-pointer hover:bg-accent/40")}
+      onClick={(ev) => onOpen((ev.target as HTMLElement).closest("[data-hours]") ? "hours" : "note")}>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <Names projectId={entry.projectId} />
@@ -653,37 +716,41 @@ function Hint({ id, children }: { id: string; children: ReactNode }) {
 
 const editFrame = "relative bg-now-wash/60 px-5 py-4 before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-now";
 
-function EditRow({ entry, focus, onDone }: { entry: TimeEntry; focus: "note" | "hours"; onDone: (saved: TimeEntry | null) => void }) {
+/** How an open row closed: `away` when you clicked somewhere else, with the entry line you clicked as `next`. */
+type Closed = { away: boolean; next?: Next };
+
+function EditRow({ entry, focus, onDone }: { entry: TimeEntry; focus: "note" | "hours"; onDone: (saved: TimeEntry | null, how?: Closed) => void }) {
   const run = useAction();
+  const ref = useRef<HTMLLIElement>(null);
   const [taskId, setTaskId] = useState(entry.taskId);
   const [note, setNote] = useState(entry.note ?? "");
   const [hours, setHours] = useState(formatHm(entry.minutes));
   const [error, setError] = useState<string | null>(null);
   const saving = useRef(false);
 
-  async function save() {
+  async function save(how?: Closed) {
     if (saving.current) return;
     const minutes = parseDuration(hours);
     if (minutes === null || minutes > MAX_MINUTES) return setError("Enter the time like 1h 30m, 1:30 or 1.5.");
     const body = { taskId, minutes, note: note.trim() || null };
-    if (body.taskId === entry.taskId && body.minutes === entry.minutes && body.note === entry.note) return onDone(null);
+    if (body.taskId === entry.taskId && body.minutes === entry.minutes && body.note === entry.note) return onDone(null, how);
     saving.current = true;
     const saved = await run(() => api.updateEntry(entry.id, body));
     saving.current = false;
     if (saved) {
       rememberPick(saved.projectId, saved.taskId);
-      onDone(saved);
+      onDone(saved, how);
     }
   }
 
+  // Clicking anywhere else saves and closes the row, the same as Enter.
+  useClickAway(ref, (next) => void save({ away: true, next }));
+
   const id = `edit-${entry.id}`;
   return (
-    <li id={`entry-${entry.id}`} className={editFrame} onKeyDownCapture={rowKeys(() => void save(), () => onDone(null))}>
+    <li ref={ref} id={`entry-${entry.id}`} className={editFrame} onKeyDownCapture={rowKeys(() => void save(), () => onDone(null))}>
       <div className="flex flex-wrap items-center gap-2">
         <Names projectId={entry.projectId} />
-        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          Editing. <Kbd>Enter</Kbd> saves, <Kbd>Esc</Kbd> cancels
-        </span>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(10rem,14rem)_1fr_9rem]">
         <Field label="Task" htmlFor={`${id}-task`}>
@@ -696,21 +763,18 @@ function EditRow({ entry, focus, onDone }: { entry: TimeEntry; focus: "note" | "
           <HoursInput id={`${id}-hours`} value={hours} onChange={setHours} invalid={!!error} autoFocus={focus === "hours"} />
         </Field>
       </div>
-      <Hint id={`${id}-hours-hint`}>
-        {error ? (
+      {error && (
+        <Hint id={`${id}-hours-hint`}>
           <span className="text-destructive">{error}</span>
-        ) : (
-          <>
-            <Kbd>↑</Kbd> <Kbd>↓</Kbd> in Hours add or take off 30 minutes. Typed times are kept exactly.
-          </>
-        )}
-      </Hint>
+        </Hint>
+      )}
     </li>
   );
 }
 
-function NewRow({ date, onDone }: { date: string; onDone: (saved: TimeEntry | null) => void }) {
+function NewRow({ date, onDone }: { date: string; onDone: (saved: TimeEntry | null, how?: Closed) => void }) {
   const run = useAction();
+  const ref = useRef<HTMLLIElement>(null);
   const { projects, tasksFor, defaultPick } = useChoices();
   const [[projectId, taskId], setPick] = useState(defaultPick);
   const [note, setNote] = useState("");
@@ -723,7 +787,7 @@ function NewRow({ date, onDone }: { date: string; onDone: (saved: TimeEntry | nu
     setPick([id, tasks.some((t) => t.id === taskId) ? taskId : (tasks[0]?.id ?? 0)]);
   }
 
-  async function save() {
+  async function save(how?: Closed) {
     if (saving.current) return;
     if (!projectId || !taskId) return setError("Choose a project and task.");
     const minutes = parseDuration(hours);
@@ -734,18 +798,18 @@ function NewRow({ date, onDone }: { date: string; onDone: (saved: TimeEntry | nu
     saving.current = false;
     if (saved) {
       rememberPick(projectId, taskId);
-      onDone(saved);
+      onDone(saved, how);
     }
   }
 
+  // Clicking anywhere else saves the new entry, or just closes the row if nothing was typed.
+  useClickAway(ref, (next) => (!hours.trim() && !note.trim() ? onDone(null, { away: true, next }) : void save({ away: true, next })));
+
   const id = `new-${date}`;
   return (
-    <li className={editFrame} onKeyDownCapture={rowKeys(() => void save(), () => onDone(null))}>
+    <li ref={ref} className={editFrame} onKeyDownCapture={rowKeys(() => void save(), () => onDone(null))}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold text-now">New entry</span>
-        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          <Kbd>Enter</Kbd> saves, <Kbd>Esc</Kbd> cancels
-        </span>
       </div>
       <div className="mt-2 grid gap-3 sm:grid-cols-[minmax(12rem,16rem)_minmax(10rem,13rem)_1fr_9rem]">
         <Field label="Project" htmlFor={`${id}-project`}>
