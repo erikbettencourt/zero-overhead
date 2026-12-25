@@ -1,6 +1,10 @@
 # Once a month, update packages within the versions package.json allows, run the tests and
 # the build, and open a pull request if anything changed. Major versions are left for a person.
 #
+# Two jobs, on purpose. The job that downloads and runs new package code can only read the
+# repository. The job that can write runs no package code: it only commits the lockfile the
+# first one hands over.
+#
 # This runs in the main repository only. (Dependabot can't be limited that way, so copies
 # people deploy from would get its pull requests too, and they'd clash with updates.)
 name: Package updates
@@ -11,27 +15,32 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   update:
+    name: Update and test
     if: github.repository == 'erikbettencourt/zero-overhead'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      any: ${{ steps.changed.outputs.any }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v5
         with:
           node-version: 24
 
+      # Changes package-lock.json only; package.json stays as it is.
       - run: npm update
 
       - name: Stop if nothing changed
         id: changed
         run: |
-          if git diff --quiet -- package.json package-lock.json; then
+          if git diff --quiet -- package-lock.json; then
             echo "Everything is up to date."
             echo "any=false" >> "$GITHUB_OUTPUT"
           else
@@ -42,15 +51,51 @@ jobs:
       - if: steps.changed.outputs.any == 'true'
         run: npm audit --omit=dev --audit-level=high && npm run build && npm test
 
+      - if: steps.changed.outputs.any == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: lockfile
+          path: package-lock.json
+          if-no-files-found: error
+          retention-days: 7
+
+  pull-request:
+    name: Open the pull request
+    needs: update
+    if: github.repository == 'erikbettencourt/zero-overhead' && needs.update.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+
+      # Outside the checkout, so only the lockfile can be taken from it.
+      - uses: actions/download-artifact@v8
+        with:
+          name: lockfile
+          path: ${{ runner.temp }}/lockfile
+
+      # The first job ran new code, so its lockfile isn't trusted to point anywhere else.
+      - name: Stop if a package doesn't come from the npm registry
+        env:
+          LOCKFILE: ${{ runner.temp }}/lockfile/package-lock.json
+        run: |
+          jq -e '[.packages[].resolved // empty | select(startswith("https://registry.npmjs.org/") | not)] | length == 0' "$LOCKFILE"
+
+      # Never run npm or anything from a package here: this job can write to the repository.
       - name: Open or update the pull request
-        if: steps.changed.outputs.any == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          LOCKFILE: ${{ runner.temp }}/lockfile/package-lock.json
         run: |
+          cp "$LOCKFILE" package-lock.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B package-updates
-          git commit -am "Update packages"
+          git add package-lock.json
+          git commit -m "Update packages"
           git push --force origin package-updates
           if [ "$(gh pr list --head package-updates --state open --json number --jq length)" = "0" ]; then
             gh pr create --base main --head package-updates --title "Update packages" \
