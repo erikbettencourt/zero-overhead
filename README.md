@@ -81,7 +81,7 @@ To rehearse first, run `npm run db:migrate:local`, then step 2 with `--local` in
 | `migrations/` | The database schema, one numbered SQL file per change |
 | `tests/` | API tests against a local database. Tests for single pieces sit beside the code |
 
-**How it deploys.** Cloudflare builds and deploys your copy on each push to `main`. The deploy command applies database changes first. This repository never runs a real copy, and nothing is hosted for its pull requests. To see a change, run it locally on sample data (below). `netlify.toml` is left over from the old previews and nothing uses it.
+**How it deploys.** Cloudflare builds and deploys your copy on each push to `main`. The deploy command applies database changes first. This repository never runs a real copy, and nothing is hosted for its pull requests. To see a change, run it locally on sample data (below).
 
 **Conventions**
 
