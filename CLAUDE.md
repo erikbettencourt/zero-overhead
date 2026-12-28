@@ -9,3 +9,5 @@ Read these before changing anything:
 Never put real names, clients, amounts, account numbers or keys in code, tests, screenshots, commit messages or pull requests. Sample data only.
 
 If a change makes the README wrong, fix the README in the same pull request.
+
+Never create a Netlify project or preview for this repository. To show a change, run it locally on sample data and take screenshots.
