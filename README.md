@@ -67,20 +67,41 @@ npx wrangler d1 execute zero-overhead --remote --file restore.sql
 
 A backup knows which version of the database it came from. If it's newer than your app, the restore stops before changing anything with `backup_is_from_a_newer_version_update_the_app_first`: update the app, then run it again.
 
-To rehearse first, run step 2 with `--local` instead of `--remote`, then `npm run dev` and look around. Nightly backups include the encrypted bank logins, so banks keep syncing after a restore as long as `BANK_TOKEN_KEY` is unchanged. A downloaded copy leaves them out, so after restoring from one, connect each bank again.
+To rehearse first, run `npm run db:migrate:local`, then step 2 with `--local` instead of `--remote`. Check the result with a query, like `npx wrangler d1 execute zero-overhead --local --command "SELECT count(*) FROM time_entries"`. Nightly backups include the encrypted bank logins, so banks keep syncing after a restore as long as `BANK_TOKEN_KEY` is unchanged. A downloaded copy leaves them out, so after restoring from one, connect each bank again.
 
-## Development
+## How it's built
 
-Node 20 or later.
+**Built on** React, TypeScript, Vite and Tailwind 4, with shadcn/ui components and Lucide icons. It runs on one Cloudflare Worker with a D1 database and an R2 bucket for backups.
+
+| Folder | What it holds |
+| --- | --- |
+| `worker/` | The API, bank sync, backups and the login check |
+| `src/` | The React app: screens in `src/views/`, shadcn/ui components in `src/components/ui/` |
+| `shared/` | Types, time and money helpers and the tax figures, used by both |
+| `migrations/` | The database schema, one numbered SQL file per change |
+| `tests/` | API tests against a local database. Tests for single pieces sit beside the code |
+
+**How it deploys.** Cloudflare builds and deploys your copy on each push to `main`. The deploy command applies database changes first. This repository isn't an app deployment itself: its pull requests get a preview on Netlify that uses sample data in the browser (`netlify.toml`).
+
+**Conventions**
+
+- Money is stored in whole cents and time in whole minutes.
+- Colors come from the tokens in `src/index.css`, light and dark. `#/styleguide` in the app shows them with the components.
+- Anything private, such as keys, stays in Cloudflare. The repository holds sample data only.
+- [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for database changes, tests, pull requests and releases.
+
+**Run it locally** with Node 22.19 or later:
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars
-npm test          # unit and API tests against a local database
+VITE_SAMPLE_PREVIEW=1 npm run dev   # the app on sample data, with no Worker
+npm test                            # unit and API tests against a local database
 npm run build
 ```
 
-The app is a Cloudflare Worker (`worker/`) serving a React app (`src/`), with shared logic in `shared/` and the database schema in `migrations/`. See [CONTRIBUTING.md](CONTRIBUTING.md) to help out, and [docs/tax-figures.md](docs/tax-figures.md) to add a year's tax figures.
+Without `VITE_SAMPLE_PREVIEW=1` the app has no API to talk to and stays on Loading.
+
+To add a year's tax figures, see [docs/tax-figures.md](docs/tax-figures.md).
 
 ## Disclaimer
 
