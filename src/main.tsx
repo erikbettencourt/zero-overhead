@@ -11,7 +11,7 @@ function render() {
   );
 }
 
-// Static previews (Netlify) have no Worker, so /api is answered in the browser from sample data.
+// On sample data there's no Worker, so /api is answered in the browser.
 // The flag is fixed at build time, so normal builds leave the stand-in out entirely.
 if (import.meta.env.VITE_SAMPLE_PREVIEW === "1") {
   void import("./preview/sampleApi").then(({ installSampleApi }) => {
