@@ -12,13 +12,12 @@ For anything larger, open an issue first to talk it through. Some things are del
 
 ## Working on it
 
-Node 20 or later.
+Node 22.19 or later.
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars
 npm test
-npm run dev
+VITE_SAMPLE_PREVIEW=1 npm run dev   # the app on sample data
 ```
 
 - `worker/` is the Cloudflare Worker: the API, bank sync, backups and the login check.
