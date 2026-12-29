@@ -1,0 +1,35 @@
+# Fails a pull request if its title, description or commit messages link to a Claude work session.
+# The backup, not the main block: by the time this runs, the link is already on GitHub.
+name: Session links
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    name: No session links
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read the title, description and commit messages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          LINK: 'claude\.ai/(code|chat|share|cowork)/[^[:space:]]*[a-z0-9_-]{16}|claude-session:[[:space:]]*http|(^|[^a-z0-9])(session|cse)_[a-z0-9]{20}'
+          COMMITS: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/commits
+        run: |
+          # Says where a link is and never prints it, because this log can be public.
+          bad=$(gh api --paginate "$COMMITS" --jq '.[] | select(.commit.message | test(env.LINK; "i")) | "commit " + .sha[0:7]')
+          if grep -qiE "$LINK" <<< "$TITLE"; then bad+=" the title"; fi
+          if grep -qiE "$LINK" <<< "$BODY"; then bad+=" the description"; fi
+          if [ -n "$bad" ]; then
+            echo "::error::There's a link to a Claude work session in:" $bad
+            exit 1
+          fi
+          echo "None found."
