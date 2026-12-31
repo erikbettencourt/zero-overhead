@@ -267,15 +267,15 @@ export default function SpendingView({ view, from, to, initialSearch = "" }: { v
           body="Connect your checking and credit card accounts so new transactions download every night, or import statements you download from your bank as CSV files."
         >
           <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" onClick={() => setStatement(true)}>
+              <FileSpreadsheetIcon />
+              Import a statement
+            </Button>
             <Button asChild>
               <a href="#/settings/bank">
                 <Landmark />
                 Connect a bank
               </a>
-            </Button>
-            <Button variant="outline" onClick={() => setStatement(true)}>
-              <FileSpreadsheetIcon />
-              Import a statement
             </Button>
           </div>
         </Empty>
