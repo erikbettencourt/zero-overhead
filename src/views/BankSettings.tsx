@@ -156,11 +156,6 @@ export function BankAccounts() {
                     </p>
                   </div>
                   <div className="flex gap-2">
-                    {c.status === "reconnect" && (
-                      <Button size="sm" onClick={() => void connect(c.id)} disabled={busy}>
-                        Reconnect
-                      </Button>
-                    )}
                     <ConfirmDialog
                       trigger={
                         <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive">
@@ -173,6 +168,11 @@ export function BankAccounts() {
                       confirmLabel="Disconnect"
                       onConfirm={() => disconnect(c.id)}
                     />
+                    {c.status === "reconnect" && (
+                      <Button size="sm" onClick={() => void connect(c.id)} disabled={busy}>
+                        Reconnect
+                      </Button>
+                    )}
                   </div>
                 </div>
                 {c.error && (

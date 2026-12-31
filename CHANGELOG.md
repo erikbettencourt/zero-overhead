@@ -2,6 +2,10 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.10
+
+- **The main button is always on the right.** Reconnect on a bank, Connect a bank on an empty Transactions page, and Delete when you remove an entry now sit to the right of the button beside them, like the rest of the app.
+
 ## 0.2.9
 
 - **Suggestions use your usual time.** A suggestion's hours now come from the last five days you logged that same thing. If one time shows up on most of them, it's used exactly, so a 20 minute stand-up is suggested at 20 minutes. Otherwise it's the middle one, rounded to 5 minutes under an hour and 15 minutes above.

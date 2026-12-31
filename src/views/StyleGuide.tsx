@@ -82,10 +82,6 @@ export default function StyleGuide() {
       <Separator />
       <Section title="Buttons" note="One primary action per view. Outline for secondary, ghost inside rows and toolbars.">
         <div className="flex flex-wrap items-center gap-2">
-          <Button>
-            <PlusIcon />
-            Track time
-          </Button>
           <Button variant="outline">Cancel</Button>
           <Button variant="secondary">Secondary</Button>
           <Button variant="ghost">Ghost</Button>
@@ -93,6 +89,10 @@ export default function StyleGuide() {
           <Button variant="destructive">
             <Trash2Icon />
             Erase time and invoices
+          </Button>
+          <Button>
+            <PlusIcon />
+            Track time
           </Button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">

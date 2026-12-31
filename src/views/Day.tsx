@@ -875,14 +875,14 @@ function ConfirmDeleteRow({ entry, onDelete, onKeep }: { entry: TimeEntry; onDel
       </span>
       {entry.note && <span className="min-w-0 truncate text-sm text-muted-foreground">{entry.note}</span>}
       <span className="ml-auto flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={onKeep}>
+          Keep it
+          <Kbd>Esc</Kbd>
+        </Button>
         <Button ref={ref} variant="destructive" size="sm" onClick={onDelete}>
           <Trash2Icon />
           Delete
           <Kbd className="border-transparent bg-destructive-foreground/90 text-destructive">Enter</Kbd>
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onKeep}>
-          Keep it
-          <Kbd>Esc</Kbd>
         </Button>
       </span>
     </li>
