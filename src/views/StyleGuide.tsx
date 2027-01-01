@@ -92,7 +92,7 @@ export default function StyleGuide() {
           </Button>
           <Button>
             <PlusIcon />
-            Track time
+            Add entry
           </Button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">

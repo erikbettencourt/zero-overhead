@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TimeEntry } from "../shared/types";
 import { addDays } from "../shared/time";
-import { roundMinutes, suggestionKey, suggestionsFor, usualDay, usualMinutes, WEEKDAY_BOOST } from "./suggestions";
+import { roundMinutes, STALE_DAYS, suggestionKey, suggestionsFor, usualDay, usualMinutes, WEEKDAY_BOOST } from "./suggestions";
 
 // A Friday. Weekdays before it: 1 = Thursday, 2 = Wednesday, ..., 7 = last Friday.
 const TODAY = "2026-11-20";
@@ -155,6 +155,40 @@ describe("suggestionsFor", () => {
     const out = suggestionsFor(TODAY, history, []);
     expect(out.map((s) => s.projectId).sort()).toEqual([1, 2, 3, 4, 5]);
     expect(out.every((s) => s.hits === 8)).toBe(true);
+  });
+});
+
+describe("entries you stopped logging", () => {
+  // Little logged lately: three days in the last two weeks, so the last 10 logged days reach back well past them.
+  const LATELY = [1, 7, 9];
+  const before = (n: number) => workdays(30).filter((d) => d > STALE_DAYS).slice(0, n);
+
+  it("shows nothing after a break longer than two weeks, however often it was logged before", () => {
+    const history = workdays(40)
+      .filter((d) => d > 21)
+      .slice(0, 10)
+      .map((d) => entry(d, 1, 1, 60, "Standup"));
+    // Three weeks earlier, right after those ten days, it was suggested.
+    expect(suggestionsFor(addDays(TODAY, -21), history, []).map((s) => s.projectId)).toEqual([1]);
+    expect(suggestionsFor(TODAY, history, [])).toEqual([]);
+  });
+
+  it("drops an entry that stopped while others kept going", () => {
+    const going = [...LATELY, ...before(7)].map((d) => entry(d, 1, 1, 60));
+    const stopped = before(7).map((d) => entry(d, 2, 2, 60));
+    expect(suggestionsFor(TODAY, [...going, ...stopped], []).map((s) => s.projectId)).toEqual([1]);
+  });
+
+  it("keeps an entry last logged exactly two weeks ago", () => {
+    const days = [STALE_DAYS, ...before(6)];
+    const going = [...LATELY, ...days].map((d) => entry(d, 1, 1, 60));
+    const older = days.map((d) => entry(d, 2, 2, 60));
+    expect(suggestionsFor(TODAY, [...going, ...older], []).map((s) => s.projectId)).toEqual([1, 2]);
+  });
+
+  it("drops one note on a task when only that note stopped", () => {
+    const history = [...[...LATELY, ...before(7)].map((d) => entry(d, 1, 1, 15, "Standup")), ...before(7).map((d) => entry(d, 1, 1, 120, "Research"))];
+    expect(suggestionsFor(TODAY, history, []).map((s) => [s.note, s.minutes])).toEqual([["Standup", 15]]);
   });
 });
 
