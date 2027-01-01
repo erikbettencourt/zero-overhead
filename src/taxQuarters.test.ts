@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaxQuarter } from "../shared/types";
-import { quarterAmounts, shortLabel } from "./taxQuarters";
+import { amountDue, paymentFor, quarterAmounts, shortLabel } from "./taxQuarters";
 
 const quarter = (n: 1 | 2 | 3 | 4, fed: [number, number], st: [number, number], status: TaxQuarter["status"]): TaxQuarter => ({
   quarter: n,
@@ -35,5 +35,47 @@ describe("shortLabel", () => {
 
   it("says Short when both were", () => {
     expect(shortLabel(quarter(1, [1000_00, 900_00], [200_00, 150_00], "past due"), ma)).toBe("Short");
+  });
+});
+
+describe("paymentFor", () => {
+  const next = { quarter: 1, dueOn: "2027-04-15", federalCents: 0, stateCents: 0, catchUpCents: 0 };
+  it("counts a January payment made from the new year's page as last year's fourth quarter", () => {
+    expect(paymentFor(2027, "2027-01-15", next)).toEqual({ taxYear: 2026, quarter: 4 });
+    expect(paymentFor(2027, "2027-01-02", next)).toEqual({ taxYear: 2026, quarter: 4 });
+  });
+
+  it("keeps it on last year's page too", () => {
+    expect(paymentFor(2026, "2027-01-15", { ...next, quarter: 4 })).toEqual({ taxYear: 2026, quarter: 4 });
+    expect(paymentFor(2026, "2027-01-20", null)).toEqual({ taxYear: 2026, quarter: 4 });
+  });
+
+  it("does the same for one made early, in December", () => {
+    expect(paymentFor(2027, "2026-12-30", next)).toEqual({ taxYear: 2026, quarter: 4 });
+  });
+
+  it("leaves last year's other quarters to last year's page", () => {
+    expect(paymentFor(2027, "2026-09-12", next)).toEqual({ taxYear: 2027, quarter: 1 });
+  });
+
+  it("puts the rest of the year's payments toward the page's next one", () => {
+    expect(paymentFor(2027, "2027-04-10", next)).toEqual({ taxYear: 2027, quarter: 1 });
+    expect(paymentFor(2026, "2026-09-12", { ...next, quarter: 3 })).toEqual({ taxYear: 2026, quarter: 3 });
+  });
+});
+
+describe("amountDue", () => {
+  const quarters = [
+    quarter(1, [1000_00, 1000_00], [200_00, 200_00], "paid"),
+    quarter(2, [1000_00, 400_00], [200_00, 200_00], "past due"),
+    quarter(3, [1000_00, 1000_00], [200_00, 200_00], "paid"),
+    quarter(4, [1000_00, 0], [200_00, 250_00], "past due"),
+  ];
+  it("is the next payment's amount while there is one", () => {
+    const next = { quarter: 4, dueOn: "2027-01-15", federalCents: 1600_00, stateCents: 150_00, catchUpCents: 600_00 };
+    expect([amountDue({ next, quarters }, 4, "federal"), amountDue({ next, quarters }, 4, "state"), amountDue({ next, quarters }, 2, "federal")]).toEqual([1600_00, 150_00, 0]);
+  });
+  it("is what's still short once every due date has passed, never below zero", () => {
+    expect([amountDue({ next: null, quarters }, 4, "federal"), amountDue({ next: null, quarters }, 4, "state"), amountDue({ next: null, quarters }, 1, "federal")]).toEqual([1600_00, 0, 0]);
   });
 });

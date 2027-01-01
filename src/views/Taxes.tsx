@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon, FileTextIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { Jurisdiction, TaxQuarter, TaxSummary } from "../../shared/types";
+import { dueDates } from "../../shared/tax";
 import { formatMoney, parseMoney, toIsoDate } from "../../shared/time";
 import { api } from "../api";
 import { niceDate } from "../format";
 import { useAction, useData } from "../state";
 import { cn } from "@/lib/utils";
-import { quarterAmounts, shortLabel } from "../taxQuarters";
+import { amountDue, paymentFor, quarterAmounts, shortLabel } from "../taxQuarters";
 import { DatePicker } from "@/components/date-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,9 +31,14 @@ export default function TaxesView({ year }: { year: number }) {
   const [s, setS] = useState<TaxSummary | null>(null);
   const [recording, setRecording] = useState(false);
 
+  // The year on screen, so a slow answer for the year you just left is dropped.
+  const shown = useRef(year);
+  useEffect(() => {
+    shown.current = year;
+  }, [year]);
   const load = useCallback(async () => {
     const r = await run(() => api.taxes(year));
-    if (r) setS(r);
+    if (r && shown.current === year) setS(r);
   }, [run, year]);
   useEffect(() => {
     setS(null);
@@ -87,9 +93,11 @@ export default function TaxesView({ year }: { year: number }) {
               {recording && (
                 <RecordPayment
                   summary={s}
-                  onDone={() => {
+                  onDone={(taxYear) => {
                     setRecording(false);
-                    void load();
+                    // A payment for last year is on last year's page, so go there.
+                    if (taxYear === year) void load();
+                    else location.hash = `#/taxes/${taxYear}`;
                   }}
                 />
               )}
@@ -343,46 +351,75 @@ function Payments({ summary: s, onChange }: { summary: TaxSummary; onChange: () 
   );
 }
 
-function RecordPayment({ summary: s, onDone }: { summary: TaxSummary; onDone: () => void }) {
+function RecordPayment({ summary: s, onDone }: { summary: TaxSummary; onDone: (taxYear: number) => void }) {
   const run = useAction();
   const { notify } = useData();
-  const nextQuarter = s.next?.quarter ?? 4;
   const [jurisdiction, setJurisdiction] = useState<Jurisdiction>("federal");
   const [refund, setRefund] = useState(false);
-  const [quarter, setQuarter] = useState(nextQuarter);
   const [paidOn, setPaidOn] = useState(toIsoDate(new Date()));
-  const suggested = s.next && s.next.quarter === quarter ? (jurisdiction === "federal" ? s.next.federalCents : s.next.stateCents) : 0;
-  const [amount, setAmount] = useState(suggested ? (suggested / 100).toFixed(2) : "");
+  const [target, setTarget] = useState(() => paymentFor(s.year, paidOn, s.next));
+  const [picked, setPicked] = useState(false);
+  // Last year's summary, when a January payment goes toward its fourth quarter.
+  const [lastYear, setLastYear] = useState<TaxSummary | null>(null);
+  const forLastYear = target.taxYear !== s.year;
+  const offerLastYear = forLastYear || paymentFor(s.year, paidOn, s.next).taxYear !== s.year;
+  const suggest = (j: Jurisdiction, t: typeof target) => {
+    const from = t.taxYear === s.year ? s : lastYear;
+    return from ? amountDue(from, t.quarter, j) : 0;
+  };
+  const dollars = (c: number) => (c ? (c / 100).toFixed(2) : "");
+  // The amount suggested until you type one.
+  const [typed, setTyped] = useState<string | null>(null);
+  const amount = typed ?? (refund ? "" : dollars(suggest(jurisdiction, target)));
   const cents = parseMoney(amount);
+
+  useEffect(() => {
+    if (!forLastYear || lastYear) return;
+    let live = true;
+    void run(() => api.taxes(s.year - 1)).then((r) => live && r && setLastYear(r));
+    return () => {
+      live = false;
+    };
+  }, [forLastYear, lastYear, run, s.year]);
 
   function pickJurisdiction(j: Jurisdiction) {
     setJurisdiction(j);
-    const next = s.next && s.next.quarter === quarter ? (j === "federal" ? s.next.federalCents : s.next.stateCents) : 0;
-    if (next && !refund) setAmount((next / 100).toFixed(2));
+    if (suggest(j, target) && !refund) setTyped(null);
+  }
+  function pickDate(d: string) {
+    setPaidOn(d);
+    // The date decides the year until you pick one under For. A date before this page's year never moves it into this year.
+    const byDate = paymentFor(s.year, d, s.next);
+    if (!refund && !picked && !(d < `${s.year}-01-01` && byDate.taxYear === s.year)) setTarget(byDate);
   }
   function pickRefund(on: boolean) {
     setRefund(on);
+    setPicked(false);
     // A refund applied to next year counts as paid on the return's due date, so it covers the April payment.
     if (on) {
-      setQuarter(1);
+      setTarget({ taxYear: s.year, quarter: 1 });
       setPaidOn(s.quarters[0].dueOn);
-      setAmount("");
+      setTyped(null);
+    } else {
+      const today = toIsoDate(new Date());
+      setPaidOn(today);
+      setTarget(paymentFor(s.year, today, s.next));
     }
   }
 
   async function save() {
     if (!cents) return;
-    const r = await run(() => api.recordTaxPayment({ taxYear: s.year, jurisdiction, quarter, paidOn, amountCents: cents, appliedRefund: refund }));
+    const r = await run(() => api.recordTaxPayment({ ...target, jurisdiction, paidOn, amountCents: cents, appliedRefund: refund }));
     if (r) {
-      notify("Payment recorded.");
-      onDone();
+      notify(forLastYear ? `Payment recorded for ${target.taxYear}.` : "Payment recorded.");
+      onDone(target.taxYear);
     }
   }
 
   return (
     <DialogContent className="sm:max-w-md">
       <DialogHeader>
-        <DialogTitle>Record a {s.year} payment</DialogTitle>
+        <DialogTitle>Record a {target.taxYear} payment</DialogTitle>
         <DialogDescription>Payments you've made, from IRS Direct Pay, your state's tax website or a check.</DialogDescription>
       </DialogHeader>
       <div className="grid gap-4">
@@ -399,17 +436,30 @@ function RecordPayment({ summary: s, onDone }: { summary: TaxSummary; onDone: ()
             <span className="block text-xs text-muted-foreground">It counts as paid on the April due date, toward Q1.</span>
           </span>
         </label>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="grid gap-2">
             <Label htmlFor="tp-quarter">For</Label>
-            <Select value={String(quarter)} onValueChange={(v) => setQuarter(Number(v))}>
+            <Select
+              value={`${target.taxYear}-${target.quarter}`}
+              onValueChange={(v) => {
+                const [taxYear, quarter] = v.split("-").map(Number);
+                setTarget({ taxYear, quarter });
+                setPicked(true);
+              }}
+            >
               <SelectTrigger id="tp-quarter">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                {offerLastYear && (
+                  <SelectItem value={`${s.year - 1}-4`}>
+                    Q4 {s.year - 1}, due {niceDate(dueDates(s.year - 1)[3], { month: "short", day: "numeric" })}
+                  </SelectItem>
+                )}
                 {s.quarters.map((q) => (
-                  <SelectItem key={q.quarter} value={String(q.quarter)}>
-                    {QUARTER_LABEL[q.quarter]}, due {niceDate(q.dueOn, { month: "short", day: "numeric" })}
+                  <SelectItem key={q.quarter} value={`${s.year}-${q.quarter}`}>
+                    {QUARTER_LABEL[q.quarter]}
+                    {offerLastYear && ` ${s.year}`}, due {niceDate(q.dueOn, { month: "short", day: "numeric" })}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -417,14 +467,14 @@ function RecordPayment({ summary: s, onDone }: { summary: TaxSummary; onDone: ()
           </div>
           <div className="grid gap-2">
             <Label htmlFor="tp-date">Paid on</Label>
-            <DatePicker id="tp-date" value={paidOn} onChange={setPaidOn} />
+            <DatePicker id="tp-date" value={paidOn} onChange={pickDate} />
           </div>
         </div>
         <div className="grid gap-2">
           <Label htmlFor="tp-amount">Amount</Label>
           <div className="relative">
             <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-muted-foreground">$</span>
-            <Input id="tp-amount" inputMode="decimal" className="num pl-6" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
+            <Input id="tp-amount" inputMode="decimal" className="num pl-6" value={amount} onChange={(e) => setTyped(e.target.value)} autoFocus />
           </div>
           {cents === undefined && <p className="text-sm text-destructive">Enter an amount like 4,250.00.</p>}
         </div>
