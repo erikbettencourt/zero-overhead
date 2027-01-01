@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { CalendarIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { Summary, TimeEntry } from "../../shared/types";
 import { addDays, formatDollars, formatHm, parseDuration, startOfWeek, toIsoDate } from "../../shared/time";
@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import WeekGrid from "./Week";
-import { DayBody, isShortcutTarget, rememberPick, useChoices } from "./Day";
+import { DayBody, isShortcutTarget, nudgeHours, rememberPick, useChoices } from "./Day";
 
 const MAX_MINUTES = 24 * 60;
 
@@ -45,6 +45,9 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
   const [history, setHistory] = useState<TimeEntry[] | null>(null);
   const [dialog, setDialog] = useState<{ date: string; entry?: TimeEntry } | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // The last entry the New entry form added, so the Day view can select it.
+  const [added, setAdded] = useState<number | null>(null);
+  useEffect(() => setAdded(null), [mode, date]);
   const run = useAction();
 
   const load = useCallback(async () => {
@@ -190,9 +193,11 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
           days={days}
           entries={entries}
           history={history}
+          added={added}
           onStep={(n) => go(addDays(date, n))}
           onUpsert={upsert}
           onRemove={remove}
+          onNew={() => setDialog({ date })}
           onFullForm={(entry) => setDialog({ date: entry.date, entry })}
         />
       ) : (
@@ -208,6 +213,7 @@ export default function Timesheet({ mode, date }: { mode: Mode; date: string }) 
             onClose={() => setDialog(null)}
             onSaved={(e) => {
               upsert(e);
+              if (!dialog.entry && mode === "day") setAdded(e.id);
               setDialog(null);
             }}
             onDeleted={(id) => {
@@ -242,6 +248,7 @@ function EntryDialog({
   const [hours, setHours] = useState(entry ? formatHm(entry.minutes) : "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const added = useRef(false);
   const tasks = tasksFor(projectId);
 
   function pickProject(id: number) {
@@ -255,6 +262,10 @@ function EntryDialog({
     if (!projectId || !taskId) return setError("Choose a project and task.");
     const minutes = parseDuration(hours || "0");
     if (minutes === null || minutes > MAX_MINUTES) return setError("Enter the time like 1h 30m, 1:30 or 1.5.");
+    if (!entry && minutes === 0) {
+      document.getElementById("entry-hours")?.focus();
+      return setError("Enter how long it took.");
+    }
     setError(null);
     setSaving(true);
     const body = { projectId, taskId, minutes, note: note.trim() || null };
@@ -262,6 +273,7 @@ function EntryDialog({
     setSaving(false);
     if (!saved) return;
     rememberPick(projectId, taskId);
+    added.current = !entry;
     onSaved(saved);
   }
 
@@ -274,20 +286,28 @@ function EntryDialog({
     if (ok) onDeleted(entry.id);
   }
 
-  const submitOnCmdEnter = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      e.currentTarget.form?.requestSubmit();
-    }
+  // Enter saves from anywhere in the form, Shift+Enter starts a new line in Notes. Lists and buttons keep their own Enter.
+  const enterSaves = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || (e.target as HTMLElement).closest("[role=listbox], [role=combobox], button")) return;
+    e.preventDefault();
+    if (!saving) e.currentTarget.requestSubmit();
+  };
+
+  // After adding an entry on the Day view, the keyboard goes to the list, where it's selected, not back to the button.
+  const toList = (e: Event) => {
+    const list = added.current && document.querySelector<HTMLElement>("[data-day-card]");
+    if (!list) return;
+    e.preventDefault();
+    list.focus({ preventScroll: true });
   };
 
   return (
-    <DialogContent>
+    <DialogContent onCloseAutoFocus={toList}>
       <DialogHeader>
-        <DialogTitle>{entry ? "Edit entry" : "Track time"}</DialogTitle>
+        <DialogTitle>{entry ? "Edit entry" : "New entry"}</DialogTitle>
         <DialogDescription>{dayLabel(date, { weekday: "long", month: "long", day: "numeric" })}</DialogDescription>
       </DialogHeader>
-      <form onSubmit={(e) => void save(e)} className="grid gap-4">
+      <form onSubmit={(e) => void save(e)} onKeyDown={enterSaves} className="grid gap-4">
         <div className="grid gap-2">
           <Label htmlFor="entry-project">Project</Label>
           <Select value={String(projectId)} onValueChange={(v) => pickProject(Number(v))}>
@@ -343,11 +363,10 @@ function EntryDialog({
               placeholder="What was this time for?"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              onKeyDown={submitOnCmdEnter}
             />
           </div>
           <div className="grid content-start gap-2">
-            <Label htmlFor="entry-hours">Time</Label>
+            <Label htmlFor="entry-hours">Hours</Label>
             <Input
               id="entry-hours"
               inputMode="decimal"
@@ -355,11 +374,13 @@ function EntryDialog({
               placeholder="0h"
               value={hours}
               aria-invalid={!!error}
+              aria-describedby={error ? "entry-error" : undefined}
               onChange={(e) => setHours(e.target.value)}
+              onKeyDown={(e) => nudgeHours(e, hours, setHours)}
             />
           </div>
         </div>
-        {error && <p className="-mt-2 text-sm text-destructive">{error}</p>}
+        {error && <p id="entry-error" className="-mt-2 text-sm text-destructive">{error}</p>}
         <DialogFooter className="mt-1">
           {entry && (
             <Button type="button" variant="ghost" className="mr-auto text-muted-foreground hover:text-destructive" onClick={() => void del()}>

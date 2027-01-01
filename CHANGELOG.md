@@ -2,6 +2,15 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.11
+
+- **New entries open in a form.** Add entry and N open a New entry form over the day, so a half-typed row never sits in the list. Enter saves from anywhere in it, Shift+Enter starts a new line in Notes, and Esc or Cancel leaves nothing behind. Entries you already have still edit right in the line, and a note with more than one line now keeps its line breaks there.
+- **One Add entry button.** It's solid now, at the bottom of the day. Clicking it, or any other button, while a line is open saves the line first and still does what you clicked.
+- **Delete and Backspace no longer delete.** Nothing gets removed by accident from the keyboard. Delete is in each line's menu, and still asks first. Enter in another form, or on Keep it, no longer confirms that question. To dismiss a suggestion, select it and press S.
+- **Shortcuts you can put away.** Close the keyboard shortcuts under the day with the X, and press ? or the small keyboard icon to bring them back. This device remembers.
+- **Empty days say 0h.** In the week at the top of the Day view, a day with nothing logged shows 0h instead of a blank.
+- **Suggestions stop after two weeks.** Anything you haven't logged in the last two weeks is no longer suggested. After a break longer than that, there are no suggestions until you log time again.
+
 ## 0.2.10
 
 - **The main button is always on the right.** Reconnect on a bank, Connect a bank on an empty Transactions page, and Delete when you remove an entry now sit to the right of the button beside them, like the rest of the app.

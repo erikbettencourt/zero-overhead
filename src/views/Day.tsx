@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { EllipsisIcon, LockIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon } from "lucide-react";
+import { EllipsisIcon, KeyboardIcon, LockIcon, PencilIcon, PlusIcon, SparklesIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { TimeEntry } from "../../shared/types";
 import { formatHm, parseDuration } from "../../shared/time";
 import { api } from "../api";
@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { dayLabel } from "./Timesheet";
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -19,8 +20,9 @@ const MAX_MINUTES = 24 * 60;
 const NUDGE = 30;
 export const LAST_PICK = "zo.lastProjectTask";
 const SKIPPED = "zo.skippedSuggestions";
+const SHORTCUTS_HIDDEN = "zo.shortcutsHidden";
 
-/* Choosing a project and task, shared by the inline rows here and the full form. */
+/* Choosing a project and task, shared by the inline rows here and the entry form. */
 
 export function readLastPick(): [number, number] {
   try {
@@ -108,6 +110,37 @@ function useSkipped(date: string) {
   return { skipped: useMemo(() => new Set(all[date] ?? []), [all, date]), skip };
 }
 
+/* The shortcuts bar shows until you close it, on this device. ? or the keyboard icon brings it back. */
+
+function useShortcutsBar() {
+  const [shown, setShown] = useState(() => {
+    try {
+      return localStorage.getItem(SHORTCUTS_HIDDEN) !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const set = useCallback((next: boolean) => {
+    setShown(next);
+    try {
+      if (next) localStorage.removeItem(SHORTCUTS_HIDDEN);
+      else localStorage.setItem(SHORTCUTS_HIDDEN, "1");
+    } catch {
+      // Then it only stays closed for this visit.
+    }
+  }, []);
+  return [shown, set] as const;
+}
+
+/** Up and down in an Hours field add or take off 30 minutes. Anything typed is kept exactly. */
+export function nudgeHours(e: ReactKeyboardEvent<HTMLInputElement>, value: string, onChange: (v: string) => void) {
+  if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  e.preventDefault();
+  const now = parseDuration(value);
+  if (now === null) return;
+  onChange(formatHm(Math.min(MAX_MINUTES, Math.max(0, now + (e.key === "ArrowUp" ? NUDGE : -NUDGE)))) || "0h");
+}
+
 /** Keys typed into a field, a menu or a dialog are theirs, not shortcuts. */
 export function isShortcutTarget(e: KeyboardEvent): boolean {
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return false;
@@ -125,7 +158,8 @@ type Next = { id: number; focus: "note" | "hours" };
  * Calls `onAway` when you click anywhere outside `ref`, so an open row can save and close. A click on
  * another entry line passes that line along so it opens next, and the click itself goes no further.
  * Clicks in an open task list, menu or dialog are theirs, as are clicks while one is open. A mouse
- * counts on press; a finger only on a tap, so scrolling the page leaves the row open.
+ * counts on press; a finger only on a tap, so scrolling the page leaves the row open. A press on a button
+ * or link waits for its click, because closing the row first would move the button out from under the mouse.
  */
 function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next) => void) {
   const handler = useRef(onAway);
@@ -148,11 +182,14 @@ function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next
       handler.current(next);
     }
     function onPointerDown(ev: PointerEvent) {
-      mouse = ev.pointerType === "mouse";
+      // Menus and tabs already act on press, so the row has to save then too.
+      const waits = (ev.target as HTMLElement | null)?.closest?.("button:not([aria-haspopup], [role=tab]), a");
+      mouse = ev.pointerType === "mouse" && !waits;
       if (mouse) away(ev);
     }
     function onClick(ev: MouseEvent) {
-      if (!mouse) away(ev);
+      // A click from the keyboard has no press before it, so it has a detail of 0.
+      if (!mouse || ev.detail === 0) away(ev);
     }
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
@@ -164,7 +201,7 @@ function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next
 }
 
 type Selected = { kind: "entry"; id: number } | { kind: "suggestion"; key: string };
-type Mode = { kind: "view" } | { kind: "edit"; id: number; focus: "note" | "hours" } | { kind: "confirm"; id: number } | { kind: "new" };
+type Mode = { kind: "view" } | { kind: "edit"; id: number; focus: "note" | "hours" } | { kind: "confirm"; id: number };
 
 export function DayBody({
   date,
@@ -172,9 +209,11 @@ export function DayBody({
   days,
   entries,
   history,
+  added,
   onStep,
   onUpsert,
   onRemove,
+  onNew,
   onFullForm,
 }: {
   date: string;
@@ -183,9 +222,13 @@ export function DayBody({
   entries: TimeEntry[] | null;
   /** The six weeks before this one, for suggestions. */
   history: TimeEntry[] | null;
+  /** The entry the New entry form just added, to select it. */
+  added: number | null;
   onStep: (days: number) => void;
   onUpsert: (e: TimeEntry) => void;
   onRemove: (id: number) => void;
+  /** Opens the New entry form for this day. */
+  onNew: () => void;
   onFullForm: (entry: TimeEntry) => void;
 }) {
   const run = useAction();
@@ -193,11 +236,17 @@ export function DayBody({
   const [selected, setSelected] = useState<Selected | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: "view" });
   const { skipped, skip } = useSkipped(date);
+  const [shortcutsShown, setShortcutsShown] = useShortcutsBar();
 
   useEffect(() => {
     setSelected(null);
     setMode({ kind: "view" });
   }, [date]);
+
+  // Select what the New entry form just added, so the keyboard picks up from there.
+  useEffect(() => {
+    if (added !== null) setSelected({ kind: "entry", id: added });
+  }, [added]);
 
   const dayTotal = (d: string) => (entries ?? []).filter((e) => e.date === d).reduce((s, e) => s + e.minutes, 0);
   const list = useMemo(() => (entries ?? []).filter((e) => e.date === date).sort((a, b) => a.id - b.id), [entries, date]);
@@ -234,7 +283,7 @@ export function DayBody({
 
   /**
    * After an open row closes: open the line you clicked on next, if any. A click elsewhere on the page
-   * leaves the keyboard where you clicked, and doesn't undo anything you started meanwhile (like a new row).
+   * leaves the keyboard where you clicked, and doesn't undo anything you started meanwhile (like deleting another entry).
    */
   const closeRow = (closing: Mode, select: number | null, next: Next | undefined, away: boolean) => {
     const target = next && list.find((x) => x.id === next.id);
@@ -296,7 +345,9 @@ export function DayBody({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (mode.kind === "confirm") {
-        // The confirm row owns Enter and Esc wherever focus is.
+        // The confirm row owns Enter and Esc, except in an open form or menu. A focused button keeps its own Enter.
+        if (e.defaultPrevented || document.querySelector("[role=dialog], [role=menu], [role=listbox]")) return;
+        if (e.key === "Enter" && (e.target as HTMLElement | null)?.closest?.("button, a")) return;
         if (e.key === "Enter") {
           e.preventDefault();
           void del(mode.id);
@@ -326,16 +377,16 @@ export function DayBody({
       } else if (e.key === "Enter" && suggestion) {
         e.preventDefault();
         void addSuggestion(suggestion);
-      } else if ((e.key === "Delete" || e.key === "Backspace") && entry) {
-        e.preventDefault();
-        if (!entry.locked) setMode({ kind: "confirm", id: entry.id });
-      } else if ((e.key === "Delete" || e.key === "Backspace") && suggestion) {
+      } else if ((e.key === "s" || e.key === "S") && suggestion) {
         e.preventDefault();
         setSelected(order[at + 1] ?? order[at - 1] ?? null);
         skip(suggestion.key);
       } else if (e.key === "n" || e.key === "N") {
         e.preventDefault();
-        setMode({ kind: "new" });
+        onNew();
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsShown(!shortcutsShown);
       } else if (e.key === "Escape" && selected) {
         setSelected(null);
       }
@@ -346,7 +397,7 @@ export function DayBody({
 
   const weekday = dayLabel(date, { weekday: "long" });
   const busy = mode.kind !== "view";
-  const empty = list.length === 0 && suggestions.length === 0 && mode.kind !== "new";
+  const empty = list.length === 0 && suggestions.length === 0;
 
   return (
     <>
@@ -368,8 +419,9 @@ export function DayBody({
                 </span>
                 {isToday && <span className={cn("size-1.5 rounded-full", isCurrent ? "bg-primary-foreground" : "bg-now")} aria-label="Today" />}
               </span>
-              {/* Days with nothing tracked stay blank. */}
-              <span className="num block min-h-5 text-xs whitespace-nowrap sm:text-sm">{entries ? formatHm(dayTotal(d)) : ""}</span>
+              <span className={cn("num block min-h-5 text-xs whitespace-nowrap sm:text-sm", !isCurrent && !dayTotal(d) && "text-muted-foreground")}>
+                {entries ? formatHm(dayTotal(d)) || "0h" : ""}
+              </span>
             </a>
           );
         })}
@@ -382,11 +434,7 @@ export function DayBody({
           <div className="px-5 py-14 text-center">
             <p className="font-semibold">Nothing tracked on {weekday}</p>
             <p className="mt-1 text-sm text-muted-foreground">Add an entry for each meeting or block of work, with a note for each.</p>
-            <Button className="mt-4" variant="outline" onClick={() => setMode({ kind: "new" })}>
-              <PlusIcon />
-              Add entry
-              <Kbd>N</Kbd>
-            </Button>
+            <AddEntryButton className="mt-4" onClick={onNew} />
           </div>
         ) : (
           <>
@@ -414,7 +462,11 @@ export function DayBody({
                       setSelected({ kind: "entry", id: e.id });
                       if (!e.locked) setMode({ kind: "edit", id: e.id, focus });
                     }}
-                    onFullForm={() => onFullForm(e)}
+                    onFullForm={() => {
+                      // Close an open delete question, so Enter in the form can't answer it.
+                      setMode((m) => (m.kind === "confirm" ? { kind: "view" } : m));
+                      onFullForm(e);
+                    }}
                     onDelete={() => {
                       setSelected({ kind: "entry", id: e.id });
                       setMode({ kind: "confirm", id: e.id });
@@ -451,22 +503,9 @@ export function DayBody({
                   </ul>
                 </li>
               )}
-              {mode.kind === "new" && (
-                <NewRow
-                  date={date}
-                  onDone={(saved, { next, away } = { away: false }) => {
-                    if (saved) onUpsert(saved);
-                    closeRow(mode, saved ? saved.id : null, next, away);
-                  }}
-                />
-              )}
             </ul>
-            <div className="flex items-center gap-4 border-t bg-muted/50 px-5 py-2.5">
-              <Button variant="ghost" size="sm" className="-ml-3" onClick={() => setMode({ kind: "new" })} disabled={mode.kind === "confirm" || mode.kind === "new"}>
-                <PlusIcon />
-                Add entry
-                <Kbd>N</Kbd>
-              </Button>
+            <div className="flex items-center gap-4 border-t bg-muted/50 px-5 py-3">
+              <AddEntryButton onClick={onNew} disabled={mode.kind === "confirm"} />
               <span className="ml-auto text-sm text-muted-foreground">Total</span>
               <span className="num min-w-16 text-right text-xl font-bold">{formatHm(total)}</span>
               <span className="w-8" />
@@ -475,12 +514,43 @@ export function DayBody({
         )}
       </Card>
 
-      <p className="mt-3 hidden flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground md:flex" aria-label="Keyboard shortcuts">
+      <ShortcutsBar shown={shortcutsShown} onShow={setShortcutsShown} />
+    </>
+  );
+}
+
+/** The one way to add an entry by hand. It opens the New entry form. */
+function AddEntryButton({ onClick, disabled, className }: { onClick: () => void; disabled?: boolean; className?: string }) {
+  return (
+    <Button className={className} onClick={onClick} disabled={disabled}>
+      <PlusIcon />
+      Add entry
+      <Kbd className="hidden border-transparent bg-primary-foreground/90 text-primary md:inline-flex">N</Kbd>
+    </Button>
+  );
+}
+
+function ShortcutsBar({ shown, onShow }: { shown: boolean; onShow: (shown: boolean) => void }) {
+  if (!shown) {
+    return (
+      <div className="mt-2 hidden justify-end md:flex">
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="Show keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => onShow(true)}>
+          <KeyboardIcon />
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 hidden items-start gap-3 rounded-md border bg-card px-4 py-2.5 text-xs text-muted-foreground md:flex" role="region" aria-label="Keyboard shortcuts">
+      <p className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         <span>
           <Kbd>←</Kbd> <Kbd>→</Kbd> days
         </span>
         <span>
           <Kbd>↑</Kbd> <Kbd>↓</Kbd> entries
+        </span>
+        <span>
+          <Kbd>N</Kbd> new entry
         </span>
         <span>
           <Kbd>Tab</Kbd> edit
@@ -489,19 +559,22 @@ export function DayBody({
           <Kbd>Enter</Kbd> saves, or adds a suggestion
         </span>
         <span>
+          <Kbd>S</Kbd> dismisses a suggestion
+        </span>
+        <span>
           <Kbd>Esc</Kbd> cancels
         </span>
         <span>
-          <Kbd>↑</Kbd> <Kbd>↓</Kbd> in Hours, 30 minutes more or less
+          <Kbd>↑</Kbd> <Kbd>↓</Kbd> in Hours, 30m steps
         </span>
         <span>
-          <Kbd>Delete</Kbd> deletes, after a confirm, or dismisses a suggestion
-        </span>
-        <span>
-          <Kbd>N</Kbd> new entry
+          <Kbd>?</Kbd> hide
         </span>
       </p>
-    </>
+      <Button variant="ghost" size="icon-sm" className="-my-1 -mr-2 size-7" aria-label="Hide keyboard shortcuts" title="Hide. Press ? to bring it back." onClick={() => onShow(false)}>
+        <XIcon />
+      </Button>
+    </div>
   );
 }
 
@@ -603,7 +676,7 @@ function SuggestionLine({ suggestion: s, selected, onAdd, onDismiss }: { suggest
           <SmallButton aria-label={`Add ${what}`} onClick={onAdd}>
             Add
           </SmallButton>
-          <SmallButton title="Dismiss for today" aria-label={`Dismiss ${what}`} onClick={onDismiss}>
+          <SmallButton title="Dismiss for today (S)" aria-label={`Dismiss ${what}`} onClick={onDismiss}>
             Dismiss
           </SmallButton>
         </span>
@@ -637,13 +710,6 @@ function SmallButton({ className, ...props }: ComponentProps<"button">) {
 
 /** The Hours field: up and down nudge by 30 minutes; anything typed is kept exactly. */
 function HoursInput({ value, onChange, invalid, autoFocus, id }: { value: string; onChange: (v: string) => void; invalid: boolean; autoFocus?: boolean; id: string }) {
-  function onKey(e: ReactKeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-    e.preventDefault();
-    const now = parseDuration(value);
-    if (now === null) return;
-    onChange(formatHm(Math.min(MAX_MINUTES, Math.max(0, now + (e.key === "ArrowUp" ? NUDGE : -NUDGE)))) || "0h");
-  }
   return (
     <Input
       id={id}
@@ -656,7 +722,7 @@ function HoursInput({ value, onChange, invalid, autoFocus, id }: { value: string
       aria-invalid={invalid}
       aria-describedby={`${id}-hint`}
       onChange={(e) => onChange(e.target.value)}
-      onKeyDown={onKey}
+      onKeyDown={(e) => nudgeHours(e, value, onChange)}
     />
   );
 }
@@ -679,10 +745,11 @@ function TaskSelect({ id, projectId, value, onChange, entry }: { id: string; pro
   );
 }
 
-/** Enter saves from anywhere in the row, Esc puts it back. An open task list keeps its own keys. */
+/** Enter saves from anywhere in the row, Shift+Enter starts a new line in the description, Esc puts the row back. An open task list keeps its own keys. */
 function rowKeys(save: () => void, cancel: () => void) {
   return (e: ReactKeyboardEvent) => {
     if ((e.target as HTMLElement).closest("[role=listbox]")) return;
+    if (e.key === "Enter" && e.shiftKey && (e.target as HTMLElement).closest("textarea")) return;
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       e.stopPropagation();
@@ -757,98 +824,10 @@ function EditRow({ entry, focus, onDone }: { entry: TimeEntry; focus: "note" | "
           <TaskSelect id={`${id}-task`} projectId={entry.projectId} value={taskId} onChange={setTaskId} entry={entry} />
         </Field>
         <Field label="Description" htmlFor={`${id}-note`}>
-          <Input id={`${id}-note`} className="h-10" autoFocus={focus === "note"} placeholder="What was this time for?" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Textarea id={`${id}-note`} rows={1} className="min-h-10 resize-none" autoFocus={focus === "note"} placeholder="What was this time for?" value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <Field label="Hours" htmlFor={`${id}-hours`}>
           <HoursInput id={`${id}-hours`} value={hours} onChange={setHours} invalid={!!error} autoFocus={focus === "hours"} />
-        </Field>
-      </div>
-      {error && (
-        <Hint id={`${id}-hours-hint`}>
-          <span className="text-destructive">{error}</span>
-        </Hint>
-      )}
-    </li>
-  );
-}
-
-function NewRow({ date, onDone }: { date: string; onDone: (saved: TimeEntry | null, how?: Closed) => void }) {
-  const run = useAction();
-  const ref = useRef<HTMLLIElement>(null);
-  const { projects, tasksFor, defaultPick } = useChoices();
-  const [[projectId, taskId], setPick] = useState(defaultPick);
-  const [note, setNote] = useState("");
-  const [hours, setHours] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const saving = useRef(false);
-
-  function pickProject(id: number) {
-    const tasks = tasksFor(id);
-    setPick([id, tasks.some((t) => t.id === taskId) ? taskId : (tasks[0]?.id ?? 0)]);
-  }
-
-  async function save(how?: Closed) {
-    if (saving.current) return;
-    if (!projectId || !taskId) return setError("Choose a project and task.");
-    const minutes = parseDuration(hours);
-    if (minutes === null || minutes > MAX_MINUTES) return setError("Enter the time like 1h 30m, 1:30 or 1.5.");
-    if (minutes === 0) return setError("Enter how long it took.");
-    saving.current = true;
-    const saved = await run(() => api.createEntry({ projectId, taskId, date, minutes, note: note.trim() || null }));
-    saving.current = false;
-    if (saved) {
-      rememberPick(projectId, taskId);
-      onDone(saved, how);
-    }
-  }
-
-  // Clicking anywhere else saves the new entry, or just closes the row if nothing was typed.
-  useClickAway(ref, (next) => (!hours.trim() && !note.trim() ? onDone(null, { away: true, next }) : void save({ away: true, next })));
-
-  const id = `new-${date}`;
-  return (
-    <li ref={ref} className={editFrame} onKeyDownCapture={rowKeys(() => void save(), () => onDone(null))}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold text-now">New entry</span>
-      </div>
-      <div className="mt-2 grid gap-3 sm:grid-cols-[minmax(12rem,16rem)_minmax(10rem,13rem)_1fr_9rem]">
-        <Field label="Project" htmlFor={`${id}-project`}>
-          <Select value={projectId ? String(projectId) : ""} onValueChange={(v) => pickProject(Number(v))}>
-            <SelectTrigger id={`${id}-project`} className="h-10" autoFocus>
-              <SelectValue placeholder="Choose a project">
-                {(() => {
-                  const hit = projects.flatMap(([client, list]) => list.map((p) => [client, p] as const)).find(([, p]) => p.id === projectId);
-                  return hit ? (
-                    <span className="truncate">
-                      <span className="text-muted-foreground">{hit[0]} / </span>
-                      {hit[1].name}
-                    </span>
-                  ) : null;
-                })()}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              {projects.map(([client, list]) => (
-                <SelectGroup key={client}>
-                  <SelectLabel>{client}</SelectLabel>
-                  {list.map((p) => (
-                    <SelectItem key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label="Task" htmlFor={`${id}-task`}>
-          <TaskSelect id={`${id}-task`} projectId={projectId} value={taskId} onChange={(t) => setPick([projectId, t])} />
-        </Field>
-        <Field label="Description" htmlFor={`${id}-note`}>
-          <Input id={`${id}-note`} className="h-10" placeholder="What was this time for?" value={note} onChange={(e) => setNote(e.target.value)} />
-        </Field>
-        <Field label="Hours" htmlFor={`${id}-hours`}>
-          <HoursInput id={`${id}-hours`} value={hours} onChange={setHours} invalid={!!error} />
         </Field>
       </div>
       {error && (

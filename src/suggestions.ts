@@ -1,4 +1,5 @@
 import type { TimeEntry } from "../shared/types";
+import { addDays } from "../shared/time";
 
 /** Look back over this many of your most recent logged days. Days with nothing logged are days off and don't count. */
 export const LOOKBACK_DAYS = 10;
@@ -14,6 +15,8 @@ export const WEEKDAY_BOOST = 0.1;
 export const MAX_PER_DAY = 5;
 /** Suggestions may go this far past your usual day total, and within this much of it nothing is suggested. */
 export const SLACK = 30;
+/** Something you last logged more than this many days before the day is no longer suggested. */
+export const STALE_DAYS = 14;
 /** A suggestion's time comes from this many of the most recent days you logged that same thing. */
 export const RECENT_TIMES = 5;
 
@@ -83,7 +86,9 @@ export function usualMinutes(newestFirst: number[]): number {
 /**
  * The repeats that clear the bar for `date`, strongest first: the same project and task on at least
  * half of your last LOOKBACK_DAYS logged days, by plain count and with recent days counting more
- * (plus a small boost for the same weekday). Also returns your usual day total. Days of the week with
+ * (plus a small boost for the same weekday). Also returns your usual day total. Anything you
+ * haven't logged in the STALE_DAYS before `date` is left out, however often it came up before that: days
+ * off aren't in the lookback, so a long break wouldn't push it out. Days of the week with
  * no logged time anywhere in `history` are days off and get nothing. Nothing is left out
  * for today's entries here; see `suggestionsFor`.
  */
@@ -105,7 +110,7 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
   const totalWeight = weights.reduce((s, w) => s + w, 0);
   const sameWeekday = days.filter((d) => weekdayOf(d) === weekday).length;
 
-  type Seen = { projectId: number; taskId: number; perDay: number[]; notes: Map<string, { note: string; count: number }>; weight: number; sameWeekday: number };
+  type Seen = { projectId: number; taskId: number; perDay: number[]; notes: Map<string, { note: string; count: number; last: string }>; last: string; weight: number; sameWeekday: number };
   const found = new Map<string, Seen>();
   days.forEach((day, i) => {
     const totals = new Map<string, { entry: TimeEntry; minutes: number; notes: Set<string> }>();
@@ -117,14 +122,14 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
       totals.set(k, t);
     }
     for (const [k, { entry, minutes, notes }] of totals) {
-      const f: Seen = found.get(k) ?? { projectId: entry.projectId, taskId: entry.taskId, perDay: [], notes: new Map(), weight: 0, sameWeekday: 0 };
+      const f: Seen = found.get(k) ?? { projectId: entry.projectId, taskId: entry.taskId, perDay: [], notes: new Map(), last: day, weight: 0, sameWeekday: 0 };
       f.perDay.push(minutes);
       f.weight += weights[i];
       if (weekdayOf(day) === weekday) f.sameWeekday++;
-      // Days are walked newest first, so the most recent wording of a note is the one kept.
+      // Days are walked newest first, so the most recent wording of a note, and the last day it was logged, are the ones kept.
       for (const note of notes) {
         const n = f.notes.get(normalize(note));
-        f.notes.set(normalize(note), { note: n?.note ?? note, count: (n?.count ?? 0) + 1 });
+        f.notes.set(normalize(note), { note: n?.note ?? note, count: (n?.count ?? 0) + 1, last: n?.last ?? day });
       }
       found.set(k, f);
     }
@@ -138,15 +143,17 @@ export function usualDay(date: string, history: TimeEntry[]): { candidates: Sugg
       .map((d) => byDay.get(d)!.reduce((s, e) => (suggestionKey(e) === key && (note === null || normalize(e.note) === normalize(note)) ? s + e.minutes : s), 0))
       .filter((m) => m > 0);
 
+  const oldest = addDays(date, -STALE_DAYS);
   const candidates: Suggestion[] = [];
   for (const [key, f] of found) {
+    if (f.last < oldest) continue;
     const hits = f.perDay.length;
     const boost = sameWeekday ? WEEKDAY_BOOST * (f.sameWeekday / sameWeekday) : 0;
     const score = f.weight / totalWeight + boost;
     if (hits < days.length * BAR || score < BAR) continue;
     const base = { projectId: f.projectId, taskId: f.taskId, days: days.length, score };
-    // Notes on at least half the days it was logged, most often first.
-    const repeats = [...f.notes.values()].filter((n) => n.count >= hits * BAR).sort((a, b) => b.count - a.count);
+    // Notes on at least half the days it was logged, most often first. One that stopped is left out, even if the task goes on.
+    const repeats = [...f.notes.values()].filter((n) => n.count >= hits * BAR && n.last >= oldest).sort((a, b) => b.count - a.count);
     // Two or more notes that each clear the bar by themselves (a stand-up and research on the same
     // task) are separate repeats, each with its own time. Otherwise it's one suggestion, as before.
     const own = repeats.filter((n) => n.count >= days.length * BAR);
