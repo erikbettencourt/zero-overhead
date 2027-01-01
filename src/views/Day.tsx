@@ -188,7 +188,8 @@ function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next
       if (mouse) away(ev);
     }
     function onClick(ev: MouseEvent) {
-      if (!mouse) away(ev);
+      // A click from the keyboard has no press before it, so it has a detail of 0.
+      if (!mouse || ev.detail === 0) away(ev);
     }
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("click", onClick, true);
@@ -461,7 +462,11 @@ export function DayBody({
                       setSelected({ kind: "entry", id: e.id });
                       if (!e.locked) setMode({ kind: "edit", id: e.id, focus });
                     }}
-                    onFullForm={() => onFullForm(e)}
+                    onFullForm={() => {
+                      // Close an open delete question, so Enter in the form can't answer it.
+                      setMode((m) => (m.kind === "confirm" ? { kind: "view" } : m));
+                      onFullForm(e);
+                    }}
                     onDelete={() => {
                       setSelected({ kind: "entry", id: e.id });
                       setMode({ kind: "confirm", id: e.id });
