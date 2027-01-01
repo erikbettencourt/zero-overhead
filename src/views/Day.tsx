@@ -12,6 +12,7 @@ import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { dayLabel } from "./Timesheet";
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -157,7 +158,8 @@ type Next = { id: number; focus: "note" | "hours" };
  * Calls `onAway` when you click anywhere outside `ref`, so an open row can save and close. A click on
  * another entry line passes that line along so it opens next, and the click itself goes no further.
  * Clicks in an open task list, menu or dialog are theirs, as are clicks while one is open. A mouse
- * counts on press; a finger only on a tap, so scrolling the page leaves the row open.
+ * counts on press; a finger only on a tap, so scrolling the page leaves the row open. A press on a button
+ * or link waits for its click, because closing the row first would move the button out from under the mouse.
  */
 function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next) => void) {
   const handler = useRef(onAway);
@@ -180,7 +182,9 @@ function useClickAway(ref: { current: HTMLElement | null }, onAway: (next?: Next
       handler.current(next);
     }
     function onPointerDown(ev: PointerEvent) {
-      mouse = ev.pointerType === "mouse";
+      // Menus and tabs already act on press, so the row has to save then too.
+      const waits = (ev.target as HTMLElement | null)?.closest?.("button:not([aria-haspopup], [role=tab]), a");
+      mouse = ev.pointerType === "mouse" && !waits;
       if (mouse) away(ev);
     }
     function onClick(ev: MouseEvent) {
@@ -340,7 +344,9 @@ export function DayBody({
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (mode.kind === "confirm") {
-        // The confirm row owns Enter and Esc wherever focus is.
+        // The confirm row owns Enter and Esc, except in an open form or menu. A focused button keeps its own Enter.
+        if (e.defaultPrevented || document.querySelector("[role=dialog], [role=menu], [role=listbox]")) return;
+        if (e.key === "Enter" && (e.target as HTMLElement | null)?.closest?.("button, a")) return;
         if (e.key === "Enter") {
           e.preventDefault();
           void del(mode.id);
@@ -531,7 +537,7 @@ function ShortcutsBar({ shown, onShow }: { shown: boolean; onShow: (shown: boole
   }
   return (
     <div className="mt-3 hidden items-start gap-3 rounded-md border bg-card px-4 py-2.5 text-xs text-muted-foreground md:flex" role="region" aria-label="Keyboard shortcuts">
-      <p className="flex flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+      <p className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         <span>
           <Kbd>←</Kbd> <Kbd>→</Kbd> days
         </span>
@@ -554,10 +560,10 @@ function ShortcutsBar({ shown, onShow }: { shown: boolean; onShow: (shown: boole
           <Kbd>Esc</Kbd> cancels
         </span>
         <span>
-          <Kbd>↑</Kbd> <Kbd>↓</Kbd> in Hours, 30 minutes more or less
+          <Kbd>↑</Kbd> <Kbd>↓</Kbd> in Hours, 30m steps
         </span>
         <span>
-          <Kbd>?</Kbd> shows or hides this
+          <Kbd>?</Kbd> hide
         </span>
       </p>
       <Button variant="ghost" size="icon-sm" className="-my-1 -mr-2 size-7" aria-label="Hide keyboard shortcuts" title="Hide. Press ? to bring it back." onClick={() => onShow(false)}>
@@ -734,10 +740,11 @@ function TaskSelect({ id, projectId, value, onChange, entry }: { id: string; pro
   );
 }
 
-/** Enter saves from anywhere in the row, Esc puts it back. An open task list keeps its own keys. */
+/** Enter saves from anywhere in the row, Shift+Enter starts a new line in the description, Esc puts the row back. An open task list keeps its own keys. */
 function rowKeys(save: () => void, cancel: () => void) {
   return (e: ReactKeyboardEvent) => {
     if ((e.target as HTMLElement).closest("[role=listbox]")) return;
+    if (e.key === "Enter" && e.shiftKey && (e.target as HTMLElement).closest("textarea")) return;
     if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       e.stopPropagation();
@@ -812,7 +819,7 @@ function EditRow({ entry, focus, onDone }: { entry: TimeEntry; focus: "note" | "
           <TaskSelect id={`${id}-task`} projectId={entry.projectId} value={taskId} onChange={setTaskId} entry={entry} />
         </Field>
         <Field label="Description" htmlFor={`${id}-note`}>
-          <Input id={`${id}-note`} className="h-10" autoFocus={focus === "note"} placeholder="What was this time for?" value={note} onChange={(e) => setNote(e.target.value)} />
+          <Textarea id={`${id}-note`} rows={1} className="min-h-10 resize-none" autoFocus={focus === "note"} placeholder="What was this time for?" value={note} onChange={(e) => setNote(e.target.value)} />
         </Field>
         <Field label="Hours" htmlFor={`${id}-hours`}>
           <HoursInput id={`${id}-hours`} value={hours} onChange={setHours} invalid={!!error} autoFocus={focus === "hours"} />

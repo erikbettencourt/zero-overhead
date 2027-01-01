@@ -262,7 +262,10 @@ function EntryDialog({
     if (!projectId || !taskId) return setError("Choose a project and task.");
     const minutes = parseDuration(hours || "0");
     if (minutes === null || minutes > MAX_MINUTES) return setError("Enter the time like 1h 30m, 1:30 or 1.5.");
-    if (!entry && minutes === 0) return setError("Enter how long it took.");
+    if (!entry && minutes === 0) {
+      document.getElementById("entry-hours")?.focus();
+      return setError("Enter how long it took.");
+    }
     setError(null);
     setSaving(true);
     const body = { projectId, taskId, minutes, note: note.trim() || null };
@@ -363,7 +366,7 @@ function EntryDialog({
             />
           </div>
           <div className="grid content-start gap-2">
-            <Label htmlFor="entry-hours">Time</Label>
+            <Label htmlFor="entry-hours">Hours</Label>
             <Input
               id="entry-hours"
               inputMode="decimal"
@@ -371,12 +374,13 @@ function EntryDialog({
               placeholder="0h"
               value={hours}
               aria-invalid={!!error}
+              aria-describedby={error ? "entry-error" : undefined}
               onChange={(e) => setHours(e.target.value)}
               onKeyDown={(e) => nudgeHours(e, hours, setHours)}
             />
           </div>
         </div>
-        {error && <p className="-mt-2 text-sm text-destructive">{error}</p>}
+        {error && <p id="entry-error" className="-mt-2 text-sm text-destructive">{error}</p>}
         <DialogFooter className="mt-1">
           {entry && (
             <Button type="button" variant="ghost" className="mr-auto text-muted-foreground hover:text-destructive" onClick={() => void del()}>
