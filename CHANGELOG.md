@@ -2,6 +2,10 @@
 
 Each version's changes, newest first. The app checks this repo's version every night and shows **Update available** in the header when there's a newer one. To update, bring the latest changes into your copy of the code on GitHub; Cloudflare deploys them as usual.
 
+## 0.2.12
+
+- **A January tax payment counts toward last year.** Recording one from the new year's Taxes page now puts it under last year's Q4, with the amount still due, and takes you to last year's page to see it. The same goes for one you made in December. The payment keeps its own date. To count it toward another quarter, pick one under For.
+
 ## 0.2.11
 
 - **New entries open in a form.** Add entry and N open a New entry form over the day, so a half-typed row never sits in the list. Enter saves from anywhere in it, Shift+Enter starts a new line in Notes, and Esc or Cancel leaves nothing behind. Entries you already have still edit right in the line, and a note with more than one line now keeps its line breaks there.

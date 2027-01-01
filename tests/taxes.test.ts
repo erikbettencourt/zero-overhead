@@ -145,6 +145,31 @@ describe("tax summary", () => {
     expect(s.safeHarbor).toEqual({ federalPerQuarterCents: Math.round((22_000_00 - 1_000_00) / 4), statePerQuarterCents: 1_000_00 });
   });
 
+  it("counts a January payment toward the year before, and only there", async () => {
+    const year = async (y: number) => (await call<TaxSummary>("GET", `/api/taxes/${y}?today=2027-01-16`)).data;
+    // The bank's side of the payment, marked personal like any tax payment.
+    const account = await db.prepare("SELECT id FROM bank_accounts LIMIT 1").first<{ id: number }>();
+    const bank = await db
+      .prepare("INSERT INTO bank_transactions (account_id, date, name, amount_cents, kind) VALUES (?, '2027-01-15', 'Estimated tax', -150000, 'personal') RETURNING id")
+      .bind(account!.id)
+      .first<{ id: number }>();
+    const before = { 2026: await year(2026), 2027: await year(2027) };
+    const made: TaxPayment[] = [];
+    for (const [jurisdiction, amountCents] of [["federal", 1_000_00], ["state", 500_00]] as const) {
+      made.push((await call<TaxPayment>("POST", "/api/tax-payments", { taxYear: 2026, jurisdiction, quarter: 4, paidOn: "2027-01-15", amountCents })).data);
+    }
+    const after = { 2026: await year(2026), 2027: await year(2027) };
+    expect(after[2026].paidCents).toBe(before[2026].paidCents + 1_500_00);
+    expect(after[2026].quarters[3].federal.paidCents).toBe(before[2026].quarters[3].federal.paidCents + 1_000_00);
+    expect(after[2026].quarters[3].state.paidCents).toBe(before[2026].quarters[3].state.paidCents + 500_00);
+    // Nothing moves in the new year, neither payments nor profit, and the dates stay in January.
+    expect(after[2027]).toEqual(before[2027]);
+    expect(made.map((p) => p.paidOn)).toEqual(["2027-01-15", "2027-01-15"]);
+    expect(await db.prepare("SELECT date FROM bank_transactions WHERE id = ?").bind(bank!.id).first("date")).toBe("2027-01-15");
+    for (const p of made) await call("DELETE", `/api/tax-payments/${p.id}`);
+    await db.prepare("DELETE FROM bank_transactions WHERE id = ?").bind(bank!.id).run();
+  });
+
   it("deletes a payment", async () => {
     const s = await summary();
     expect((await call("DELETE", `/api/tax-payments/${s.payments[0].id}`)).status).toBe(204);
